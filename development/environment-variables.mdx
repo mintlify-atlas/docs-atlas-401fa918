@@ -1,0 +1,102 @@
+---
+title: 'Environment variables'
+description: 'Configure environment variables for axis-agent and axis-api.'
+---
+
+The two services use different configuration mechanisms. The `axis-agent` frontend reads Vite-prefixed variables from a `.env` file. The `axis-api` backend uses Cloudflare Workers secrets and bindings — there is no `.env` file involved.
+
+## axis-agent (frontend)
+
+Create a `.env` file at `axis-agent/.env` to override defaults locally. All variables must be prefixed with `VITE_` to be exposed to browser code by Vite.
+
+```bash axis-agent/.env
+# Override the backend API base URL (optional)
+VITE_API_URL=http://localhost:8787
+
+# Jupiter API key for enhanced token search
+VITE_JUPITER_API_KEY=your_jupiter_api_key
+
+# Privy app ID for embedded wallet authentication (currently commented out in App.tsx)
+VITE_PRIVY_APP_ID=your_privy_app_id
+```
+
+### Variable reference
+
+<ParamField path="VITE_API_URL" type="string">
+  Base URL for the `axis-api` backend. Defaults to `https://axis-api.yusukekikuta-05.workers.dev` when not set. Set this to your local Wrangler dev server (e.g. `http://localhost:8787`) when running `axis-api` locally.
+</ParamField>
+
+<ParamField path="VITE_JUPITER_API_KEY" type="string" required>
+  API key for the Jupiter Lite API v2. Used by `src/services/jupiter.ts` for token search and price data. Without this key, the app falls back to a hardcoded list of major tokens.
+</ParamField>
+
+<ParamField path="VITE_PRIVY_APP_ID" type="string">
+  App ID for [Privy](https://privy.io) embedded wallet authentication. This integration is currently commented out in `App.tsx` and has no effect at runtime. Include it if you plan to re-enable Privy auth.
+</ParamField>
+
+<Warning>
+  Never commit `.env` files to version control. Add `axis-agent/.env` to your `.gitignore`.
+</Warning>
+
+## axis-api (backend)
+
+`axis-api` runs on Cloudflare Workers. Secrets are stored in Cloudflare and injected at runtime — not in a `.env` file. Bindings (D1 databases, R2, Vectorize, AI) are declared in `wrangler.jsonc`.
+
+### Secrets
+
+Set secrets using the Wrangler CLI. Each secret is scoped to the `axis-api` Worker.
+
+```bash
+wrangler secret put HELIUS_RPC_URL
+wrangler secret put SERVER_PRIVATE_KEY
+wrangler secret put OPENAI_API_KEY
+```
+
+Wrangler prompts you to enter the value interactively, keeping it out of your shell history.
+
+### Secret reference
+
+<ParamField path="HELIUS_RPC_URL" type="string" required>
+  Helius RPC endpoint for Solana. Used for all on-chain reads and writes in the API. Obtain an endpoint from [helius.dev](https://helius.dev).
+</ParamField>
+
+<ParamField path="SERVER_PRIVATE_KEY" type="string" required>
+  Admin wallet private key in base58 encoding. Used by the API to sign token distribution transactions. Keep this value secret — treat it as you would a production private key.
+</ParamField>
+
+<ParamField path="OPENAI_API_KEY" type="string">
+  OpenAI API key for AI strategy generation endpoints. Required only if the AI strategy features are enabled.
+</ParamField>
+
+### Bindings
+
+Resource bindings are declared in `axis-api/wrangler.jsonc` and provisioned through your Cloudflare account. They do not require manual environment variable configuration.
+
+| Binding | Type | Resource name | Purpose |
+|---|---|---|---|
+| `axis_db` | D1 database | `axis-db` | Main application database — strategies, users, vaults |
+| `whitelist_db` | D1 database | `axis-wlv2` | VIP user whitelist |
+| `IMAGES` | R2 bucket | `axis-images` | Image asset storage |
+| `VECTOR_INDEX` / `VECTORIZE` | Vectorize | `axis-vector-index` | Vector similarity search |
+| `AI` | Workers AI | — | Cloudflare-native AI inference |
+| `EMAIL` | Email routing | — | Transactional email sending |
+
+<Note>
+  To create these resources in your own Cloudflare account, use `wrangler d1 create`, `wrangler r2 bucket create`, and `wrangler vectorize create` before running `wrangler deploy`. The database IDs in `wrangler.jsonc` reference the production account — update them to match your own.
+</Note>
+
+### Listing and managing secrets
+
+```bash
+# List all secrets set on the Worker
+wrangler secret list
+
+# Delete a secret
+wrangler secret delete SECRET_NAME
+```
+
+For CI/CD pipelines, you can also set secrets non-interactively:
+
+```bash
+echo "your_secret_value" | wrangler secret put HELIUS_RPC_URL
+```

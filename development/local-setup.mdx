@@ -1,0 +1,142 @@
+---
+title: 'Local setup'
+description: 'Set up the Axis Protocol monorepo for local development.'
+---
+
+<Info>
+  The monorepo uses pnpm workspaces. All commands below assume you are running pnpm@10.10.0 or later.
+</Info>
+
+## Prerequisites
+
+<CardGroup cols={2}>
+  <Card title="Node.js v18+" icon="node-js">
+    Required for both `axis-agent` and `axis-api`. Download from [nodejs.org](https://nodejs.org/).
+  </Card>
+  <Card title="pnpm" icon="box">
+    The workspace package manager. Install with `npm install -g pnpm@10.10.0`.
+  </Card>
+  <Card title="Rust + Solana CLI" icon="gear">
+    Required only for smart contract development in `kagemusha-program`. See [solana.com/docs](https://docs.solana.com/cli/install-solana-cli-tools).
+  </Card>
+  <Card title="Anchor CLI" icon="anchor">
+    Required only for smart contract development. Install via [anchor-lang.com](https://www.anchor-lang.com/docs/installation).
+  </Card>
+</CardGroup>
+
+<Note>
+  Rust, Solana CLI, and Anchor are only needed if you plan to work on `kagemusha-program`. Frontend and backend development do not require them.
+</Note>
+
+## Installation
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/Axis-pizza/Axis_MVP.git
+    cd Axis_MVP
+    ```
+  </Step>
+  <Step title="Install all dependencies">
+    Run the following command from the monorepo root. pnpm resolves all workspace packages in one pass.
+
+    ```bash
+    pnpm install
+    ```
+  </Step>
+</Steps>
+
+## Running the services
+
+### Frontend (axis-agent)
+
+The React/Vite frontend serves the main user dashboard. It starts a dev server with hot module replacement at `http://localhost:5173`.
+
+<Tabs>
+  <Tab title="From workspace root">
+    ```bash
+    pnpm dev:agent
+    ```
+  </Tab>
+  <Tab title="From axis-agent directory">
+    ```bash
+    cd axis-agent
+    pnpm dev
+    ```
+  </Tab>
+</Tabs>
+
+### Backend (axis-api)
+
+The Cloudflare Workers backend runs locally using Wrangler's built-in emulation of the Workers runtime.
+
+<Tabs>
+  <Tab title="From workspace root">
+    ```bash
+    pnpm dev:api
+    ```
+  </Tab>
+  <Tab title="From axis-api directory">
+    ```bash
+    cd axis-api
+    pnpm dev
+    ```
+  </Tab>
+</Tabs>
+
+### Both services in parallel
+
+Run all workspace packages concurrently with a single command from the monorepo root:
+
+```bash
+pnpm dev
+```
+
+This executes `pnpm --recursive --parallel dev` across all packages.
+
+<Tip>
+  For most frontend work, running only `pnpm dev:agent` is sufficient. The frontend defaults to the production API at `https://axis-api.yusukekikuta-05.workers.dev` unless `VITE_API_URL` is set.
+</Tip>
+
+## Code quality
+
+The project enforces code style with ESLint and Prettier.
+
+<CodeGroup>
+
+```bash lint
+pnpm lint
+```
+
+```bash format
+pnpm format
+```
+
+</CodeGroup>
+
+Run these commands from the `axis-agent` directory, or use the root-level `pnpm lint` which delegates to the `axis-agent` package.
+
+## Building for production
+
+Build `axis-agent` and copy the output to the root `dist/` directory:
+
+```bash
+pnpm build
+```
+
+This runs `tsc -b && vite build` inside `axis-agent`, then copies `axis-agent/dist` to the monorepo root `dist/`. The build output is what Wrangler deploys to Cloudflare Pages.
+
+<Note>
+  No test framework is configured. Build validation relies on `tsc -b` (TypeScript type-checking) and `eslint .` (linting). Run `pnpm lint` before opening a pull request.
+</Note>
+
+## Workspace structure
+
+The monorepo is defined by `pnpm-workspace.yaml` with the following packages:
+
+| Package | Description |
+|---|---|
+| `axis-agent` | React 19 / Vite frontend — the main user dashboard |
+| `axis-api` | Cloudflare Workers backend (Hono) — REST API and data indexing |
+| `axis-mock` | Mock server for local API development |
+| `kagemusha-program` | Anchor / Rust smart contracts on Solana |

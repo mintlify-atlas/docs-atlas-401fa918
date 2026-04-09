@@ -1,0 +1,107 @@
+{
+  "projectType": "saas",
+  "projectName": "Axis Protocol",
+  "projectDescription": "A decentralized platform on Solana for creating, deploying, and investing in on-chain index fund strategies (ETFs) with AI-powered portfolio generation and gamified rewards.",
+  "theme": "luma",
+  "primaryColor": "#7c7c7c",
+  "lightColor": "#0f0f0f",
+  "darkColor": "#b4b4b4",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/strategy-builder",
+              "features/discover-invest",
+              "features/vault-deployment",
+              "features/rewards-xp"
+            ]
+          },
+          {
+            "group": "Development Setup",
+            "pages": [
+              "development/local-setup",
+              "development/environment-variables",
+              "development/deployment"
+            ]
+          },
+          {
+            "group": "Smart Contracts",
+            "pages": [
+              "contracts/overview",
+              "contracts/instructions",
+              "contracts/program-accounts"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/strategies",
+              "api/users",
+              "api/vaults",
+              "api/tokens",
+              "api/trading"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "AI-powered strategy generation using OpenAI to suggest token allocations",
+    "One-click on-chain ETF deployment via Solana smart contracts (Anchor)",
+    "Strategy discovery feed with TVL rankings and watchlist support",
+    "XP gamification system with rank tiers (Novice → Legend) and daily check-ins",
+    "Leaderboard with sortable views by XP, volume, and strategies created",
+    "Cloudflare Workers backend with D1 database for off-chain indexing",
+    "Jupiter DEX integration for token search and price data",
+    "Jito bundle service for MEV-protected transaction submission",
+    "Prediction market token support via dFlow integration",
+    "Invite code referral system with XP bonuses"
+  ],
+  "publicApiSurface": [
+    "POST /analyze — AI strategy generation from user directive",
+    "GET /discover — Public strategy discovery feed",
+    "POST /deploy — Deploy a strategy and receive AXIS tokens",
+    "POST /trade — Buy or sell AXIS tokens (BUY/SELL modes)",
+    "GET /strategies/:pubkey — Get all strategies by wallet",
+    "GET /strategies/id/:strategyId — Get single strategy by ID",
+    "POST /strategies — Create or update a strategy",
+    "GET /strategies/:id/performance — Strategy performance metrics (24h, 7d, inception)",
+    "GET /tokens — List top Solana ecosystem tokens",
+    "GET /tokens/search — Search tokens by query",
+    "GET /user?wallet= — Get user profile and XP",
+    "POST /register — Register new user with optional invite code",
+    "POST /users/:wallet/checkin — Daily check-in for XP",
+    "GET /leaderboard — Global XP/volume leaderboard",
+    "GET /vaults — List all vaults",
+    "POST /vaults/deploy — Deploy a vault with signed transaction",
+    "initialize_strategy (on-chain) — Initialize a new strategy vault",
+    "deposit / deposit_sol (on-chain) — Deposit tokens or SOL into a vault",
+    "withdraw / withdraw_sol (on-chain) — Withdraw from a vault",
+    "tactical_rebalance (on-chain) — Rebalance via Jupiter swap"
+  ]
+}

@@ -1,0 +1,132 @@
+---
+title: 'Strategy builder'
+description: 'Create on-chain index fund strategies using the Axis strategy builder — a scroll-based wizard that guides you from token selection to on-chain deployment.'
+keywords: ['strategy', 'builder', 'create', 'index fund', 'kagemusha', 'AI', 'ETF', 'Solana']
+---
+
+The Strategy Builder is a scroll-based wizard in the **CREATE** view that guides you from token selection to a fully deployed, on-chain strategy.
+
+<Note>
+  The builder supports two modes: a **manual flow** where you pick tokens and set weights yourself, and an **AI-assisted flow** that generates a suggested allocation from a plain-English directive via `POST /analyze`. Both flows share the same final deployment steps.
+</Note>
+
+## How it works
+
+<Steps>
+  <Step title="Select your tokens">
+    In the **Token Builder** section, search for SPL tokens by name or symbol. Tokens are sourced from the Jupiter token list with DexScreener as a fallback for long-tail assets. Click a token to add it to your portfolio and set its weight using the slider or number input.
+
+    <Info>
+      Weights must sum to exactly **100%** (10,000 basis points on-chain). The interface enforces this constraint before you can proceed to deployment.
+    </Info>
+
+    Tokens come from two sources:
+
+    <CardGroup cols={2}>
+      <Card title="Standard tokens" icon="coins">
+        SPL tokens sourced from the Jupiter Lite API v2. Includes verified tokens with on-chain price data and 6-hour cached metadata.
+      </Card>
+      <Card title="Prediction market tokens" icon="chart-line">
+        Outcome tokens from dFlow prediction markets. Each token represents a YES or NO position on a specific event and carries a probability price between 0.0 and 1.0.
+      </Card>
+    </CardGroup>
+  </Step>
+
+  <Step title="(Optional) Use AI to suggest a portfolio">
+    Click the AI button to open the directive input. Describe your investment theme in plain language. This is sent to `POST /analyze`:
+
+    ```json
+    {
+      "directive": "DeFi blue chips with high liquidity",
+      "tags": ["defi", "bluechip"],
+      "customInput": "Prefer tokens with >$500M market cap"
+    }
+    ```
+
+    The AI returns candidate token allocations which populate the Token Builder. You can accept the suggestions, adjust individual weights, or mix AI suggestions with manual additions.
+
+    <Tip>
+      The more specific your directive, the tighter the resulting allocations. Generic directives produce broader, more diversified baskets.
+    </Tip>
+  </Step>
+
+  <Step title="Name your strategy">
+    Scroll to the **Identity** section and fill in three fields:
+
+    - **Ticker** — a 1–5 character uppercase symbol (e.g., `DEFI`, `MEME`, `BULL`)
+    - **Name** — a human-readable name up to 30 characters
+    - **Description** — your investment thesis (optional, shown on the strategy detail page)
+
+    Also set the **strategy type** — this is used to classify your strategy in the discover feed:
+
+    <AccordionGroup>
+      <Accordion title="AGGRESSIVE">
+        High-risk, high-return allocation. Concentrates in fewer, more volatile tokens or prediction market positions.
+      </Accordion>
+      <Accordion title="BALANCED">
+        Mixed risk profile. Distributes weight across stable and growth-oriented assets.
+      </Accordion>
+      <Accordion title="CONSERVATIVE">
+        Low-volatility allocation. Favors liquid, large-cap tokens with established price history.
+      </Accordion>
+      <Accordion title="MANUAL">
+        User-defined allocation with no preset risk classification.
+      </Accordion>
+    </AccordionGroup>
+  </Step>
+
+  <Step title="Review and deploy on-chain">
+    Click **Review ETF** to reach the **DeploymentBlueprint** section. Review your full strategy composition, name, ticker, and estimated TVL before committing.
+
+    When ready, click **Deploy**. See [Vault deployment](/features/vault-deployment) for the full on-chain deployment flow, including how AXIS tokens are distributed.
+
+    After signing, the strategy is written to the database with `status: 'active'` and immediately appears in the [Discover feed](/features/discover-invest).
+
+    Deploying a strategy awards **50 XP** to your account. See [Rewards & XP](/features/rewards-xp) for the full XP system.
+  </Step>
+</Steps>
+
+## Token type reference
+
+```typescript
+// Standard SPL token — sourced from Jupiter
+interface StandardToken {
+  source: 'jupiter';
+  address: string;
+  chainId: number;
+  decimals: number;
+  name: string;
+  symbol: string;
+  logoURI?: string;
+  price?: number;
+  tags?: string[];
+  isVerified?: boolean;
+}
+
+// Prediction market outcome token — sourced from dFlow
+interface PredictionToken {
+  source: 'dflow';
+  address: string;
+  chainId: number;
+  decimals: number;
+  name: string;
+  symbol: string;
+  price?: number;        // Probability: 0.0 (0%) to 1.0 (100%)
+  predictionMeta: {
+    eventId: string;
+    eventTitle: string;
+    marketId: string;
+    marketQuestion: string;
+    side: 'YES' | 'NO';
+    expiry: string;      // ISO 8601
+  };
+}
+```
+
+## Weight validation
+
+All token weights in a strategy must sum to exactly 100 (displayed as percentages in the UI, stored as 10,000 basis points on-chain). The builder enforces this constraint at the MATRIX step and will not advance to SIMULATION until the weights balance.
+
+<Warning>
+  If you remove a token after setting weights, the remaining weights do not auto-redistribute. You must manually rebalance to reach 100% before proceeding.
+</Warning>

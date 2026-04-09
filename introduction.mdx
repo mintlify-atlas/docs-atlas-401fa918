@@ -1,0 +1,132 @@
+---
+title: "Introduction"
+description: "Axis Protocol is a decentralized on-chain index fund (ETF) platform on Solana — create, deploy, and invest in tokenized strategies without intermediaries."
+---
+
+Axis Protocol lets anyone compose a weighted basket of SPL tokens, deploy it as an on-chain vault, and open it to investors — all without custodians, fund managers, or paperwork. Every strategy lives in a Solana smart contract, so positions are transparent, auditable, and permissionless by default.
+
+<Note>
+  Axis Protocol is currently running on **Solana Devnet**. All transactions use devnet SOL and are for testing purposes only.
+</Note>
+
+## What is an on-chain ETF?
+
+A traditional ETF is a basket of assets managed by a fund provider. You buy shares, the provider holds the assets, and you trust them to rebalance correctly. An on-chain ETF replaces the fund provider with a smart contract: the contract holds the assets, and the rules for rebalancing are code.
+
+With Axis Protocol:
+
+- **No custodian** — assets are held by the `kagemusha` Solana program, not by Axis or any company.
+- **No minimums** — anyone with a Solana wallet and devnet SOL can invest.
+- **Full transparency** — every deposit, withdrawal, and rebalance is a public on-chain transaction.
+- **Permissionless creation** — any wallet can deploy a strategy; no approval process required.
+
+## Core value proposition
+
+<CardGroup cols={3}>
+  <Card title="Create" icon="plus">
+    Compose a weighted token basket using the Strategy Builder. Select any SPL token by symbol or mint address, assign percentage weights, and give your strategy a name and ticker.
+  </Card>
+  <Card title="Deploy" icon="rocket">
+    Send your strategy to the Solana blockchain in one click. The Kagemusha program initializes a vault account using a PDA derived from your wallet and strategy name.
+  </Card>
+  <Card title="Invest" icon="coins">
+    Browse strategies in the DISCOVER view and deposit SOL into any vault. Your position is tracked on-chain and visible in your PROFILE dashboard.
+  </Card>
+</CardGroup>
+
+## The four views
+
+The Axis dashboard is a single-page application. `Home.tsx` orchestrates four internal views accessible via the floating navigation bar:
+
+<CardGroup cols={2}>
+  <Card title="DISCOVER" icon="magnifying-glass" href="/features/discover-invest">
+    Browse all deployed strategies. Swipe through them card-by-card or switch to list view. Filter by strategy type, sort by TVL or APY, and add strategies to your watchlist.
+  </Card>
+  <Card title="CREATE" icon="pen-to-square" href="/features/strategy-builder">
+    The strategy creation wizard. Select tokens, set weights, name your strategy, and deploy — all in a single scrollable flow.
+  </Card>
+  <Card title="PROFILE" icon="user">
+    Your personal dashboard. View your deployed strategies, investment positions, total XP, rank tier, and referral stats.
+  </Card>
+  <Card title="STRATEGY_DETAIL" icon="chart-line">
+    A full-screen detail view for any strategy. Shows composition, backtest chart, TVL, APY, holder count, and a deposit flow.
+  </Card>
+</CardGroup>
+
+## Strategy types
+
+Every strategy is assigned one of four types. The type is stored on-chain as a `u8` in the `Strategy` account and maps as follows:
+
+| Type | On-chain value | Description |
+|------|---------------|-------------|
+| `AGGRESSIVE` | `0` (Sniper) | High-risk, high-concentration allocations targeting volatile assets with asymmetric upside. |
+| `BALANCED` | `2` (Wave) | Diversified across multiple sectors, targeting steady growth with moderate risk. |
+| `CONSERVATIVE` | `1` (Fortress) | Capital-preservation focus — heavier weighting toward large-cap and stable assets. |
+| `MANUAL` | — | User-defined allocation that doesn't conform to a preset profile. |
+
+<Tip>
+  Strategy type affects how the AI assistant suggests token weights when you use the directive-based strategy builder. You can override any suggestion manually.
+</Tip>
+
+## Asset classes
+
+Strategies can include three classes of assets:
+
+<AccordionGroup>
+  <Accordion title="SPL Tokens" icon="coins" defaultOpen={true}>
+    Standard Solana Program Library tokens sourced from the Jupiter token list. The token search resolves by symbol or mint address, falling back to DexScreener for tokens not yet listed on Jupiter. Token decimals are fetched directly from the Solana RPC to ensure correct on-chain math.
+  </Accordion>
+  <Accordion title="Prediction Market tokens" icon="chart-line">
+    Tokens backed by dFlow prediction markets. Each prediction token includes a `predictionMeta` field with the event ID, market question, side (`YES`/`NO`), and expiry date. Probability-based pricing (0.0–1.0) is displayed alongside standard price data.
+  </Accordion>
+  <Accordion title="Stocks (planned)" icon="building-columns">
+    Tokenized equities. Listed as a future asset class in the strategy builder interface alongside SPL tokens and prediction markets.
+  </Accordion>
+</AccordionGroup>
+
+## The role of AXIS tokens
+
+AXIS tokens represent a user's ownership position in a deployed strategy vault. When you deposit SOL into a strategy:
+
+1. The Kagemusha program creates or updates a `UserPosition` account linked to the vault.
+2. Your `lp_shares` field is incremented proportionally to your deposit.
+3. Your `entry_value` is recorded for PnL calculation.
+
+AXIS tokens also function as the XP and reputation layer:
+
+- **Deploying a strategy** earns XP.
+- **Daily check-ins** earn XP (via `POST /users/:pubkey/checkin`).
+- **Attracting investors** to your strategy earns additional XP.
+- **Referring new users** earns 10% bonus XP on their holdings rewards.
+- **Holding rewards** are distributed hourly via a Cloudflare Workers cron job — up to $5,000 TVL cap at 1 XP per dollar per period.
+
+XP accumulates into rank tiers, starting at **Novice** and progressing through higher tiers visible on the global leaderboard.
+
+## How Axis differs from traditional ETFs
+
+| | Traditional ETF | Axis Protocol |
+|---|---|---|
+| Custody | Fund provider (Fidelity, BlackRock, etc.) | Solana smart contract (Kagemusha program) |
+| Rebalancing | Manual by fund manager, opaque | On-chain via Jupiter swap, fully auditable |
+| Creation | Requires regulatory approval | Any wallet, no approval, ~seconds |
+| Transparency | Disclosed quarterly/annually | Every transaction public on-chain |
+| Minimum investment | Varies (often $500–$10,000+) | Any amount of SOL |
+| Intermediaries | Broker, custodian, fund manager | None — wallet to contract directly |
+| Settlement | T+1 or T+2 | Immediate (Solana finality ~400ms) |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Connect your wallet and deploy your first strategy.
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand how the frontend, backend, and smart contracts fit together.
+  </Card>
+  <Card title="Strategy Builder" icon="wand-magic-sparkles" href="/features/strategy-builder">
+    Deep dive into the creation wizard and strategy types.
+  </Card>
+  <Card title="Smart Contracts" icon="file-contract" href="/contracts/overview">
+    Read the Kagemusha program account structure and instructions.
+  </Card>
+</CardGroup>

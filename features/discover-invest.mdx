@@ -1,0 +1,155 @@
+---
+title: 'Discover & invest'
+description: 'Browse on-chain strategies, save them to your watchlist, and invest or exit positions with SOL.'
+keywords: ['discover', 'invest', 'browse', 'watchlist', 'buy', 'sell', 'AXIS', 'TVL', 'strategies']
+---
+
+The Discover view is the main feed for browsing active strategies created by other users. Strategies are sorted by TVL in descending order, with total deposits used as a secondary sort key.
+
+## Browsing the feed
+
+The discover feed calls `GET /discover` with optional `limit` and `offset` parameters for pagination. The default page size is 50 strategies.
+
+```http
+GET /discover?limit=50&offset=0
+```
+
+The feed returns only strategies with `status: 'active'`, ordered by:
+
+1. `tvl` — total value locked (descending)
+2. `total_deposited` — cumulative deposits (descending)
+3. `created_at` — creation timestamp (descending, tiebreaker)
+
+### View modes
+
+<Tabs>
+  <Tab title="Swipe view">
+    Cards are presented one at a time. Swipe or tap to move between strategies. This mode is optimized for quick browsing on mobile.
+  </Tab>
+  <Tab title="List view">
+    All strategies are displayed in a scrollable list. Each row shows the strategy name, ticker, token composition summary, and current TVL.
+  </Tab>
+</Tabs>
+
+### Strategy cards
+
+Each strategy card displays:
+
+- **Name and ticker** — the strategy's human-readable name and its short `$TICKER` symbol
+- **Token composition** — the token symbols and their allocation weights
+- **TVL** — total value locked in the vault
+- **Performance** — 24h, 7d, and since-inception price change percentages
+- **Type badge** — `AGGRESSIVE`, `BALANCED`, `CONSERVATIVE`, or `MANUAL`
+
+## Watchlist
+
+You can save any strategy to your watchlist to access it quickly later. Toggling the watchlist on a strategy sends:
+
+```http
+POST /strategies/:id/watchlist
+Content-Type: application/json
+
+{
+  "userPubkey": "<your-wallet-address>"
+}
+```
+
+The endpoint toggles the watchlist state. The response indicates the current state:
+
+```json
+{ "success": true, "isWatchlisted": true, "message": "Added to watchlist" }
+```
+
+To check whether a strategy is already on your watchlist:
+
+```http
+GET /strategies/:id/watchlist?user=<your-wallet-address>
+```
+
+To retrieve your full watchlist:
+
+```http
+GET /users/:wallet/watchlist
+```
+
+## Strategy detail page
+
+Tapping a strategy card opens the detail page, which includes:
+
+<CardGroup cols={2}>
+  <Card title="Price chart" icon="chart-line">
+    Interactive chart showing normalized strategy price over time. Available timeframes: **1H**, **1D**, **1W**.
+  </Card>
+  <Card title="Composition table" icon="table">
+    Full token breakdown with each token's symbol, address, and weight percentage.
+  </Card>
+  <Card title="Stats panel" icon="chart-bar">
+    TVL, APY, holder count, and 24h trading volume.
+  </Card>
+  <Card title="Performance metrics" icon="arrow-trend-up">
+    Percentage change over 24h, 7d, and since the strategy was first deployed.
+  </Card>
+</CardGroup>
+
+Performance data is sourced from the `GET /strategies/:id/performance` endpoint, which computes normalized price changes against the baseline price recorded at deployment time.
+
+## Investing in a strategy
+
+To invest, select a strategy and enter the swap panel on the detail page. Choose **BUY** mode, enter the amount of SOL you want to deposit, and confirm the transaction in your wallet.
+
+### BUY flow
+
+When you send SOL and the transaction is confirmed on-chain, the server sends AXIS tokens to your wallet at the rate of **1 SOL = 1,000 AXIS**:
+
+```http
+POST /trade
+Content-Type: application/json
+
+{
+  "userPubkey": "<your-wallet-address>",
+  "amount": 1.0,
+  "mode": "BUY",
+  "signature": "<confirmed-transaction-signature>",
+  "strategyId": "<strategy-id>"
+}
+```
+
+The server updates the strategy's TVL by the deposited SOL amount. If the TVL crosses the **$10,000 milestone** as a result of your deposit, the strategy creator receives a one-time bonus of **500 XP**.
+
+<Info>
+  AXIS is a single shared token across all strategies. The mint address is `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT`. Your position is tracked in the database rather than through separate per-strategy token mints.
+</Info>
+
+### SELL flow
+
+To exit a position, use **SELL** mode. The server sends SOL back to your wallet in exchange for your AXIS tokens:
+
+```http
+POST /trade
+Content-Type: application/json
+
+{
+  "userPubkey": "<your-wallet-address>",
+  "amount": 1.0,
+  "mode": "SELL",
+  "signature": "<confirmed-transaction-signature>",
+  "strategyId": "<strategy-id>"
+}
+```
+
+The strategy's TVL is reduced by the sold amount.
+
+<Warning>
+  All transactions are on Solana Devnet. Do not send mainnet SOL to devnet addresses.
+</Warning>
+
+## AXIS token
+
+| Property | Value |
+|----------|-------|
+| Mint address | `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT` |
+| Decimals | 9 |
+| Exchange rate | 1 SOL = 1,000 AXIS |
+| Network | Solana Devnet |
+
+The AXIS token is held in an Associated Token Account (ATA) created by the server on your behalf when you first invest. If your ATA does not exist at the time of a BUY trade, the server creates it and pays the account rent.

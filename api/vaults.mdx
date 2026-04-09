@@ -1,0 +1,221 @@
+---
+title: 'Vaults'
+description: 'Create and deploy on-chain vaults with MEV-protected Jito bundle submission.'
+---
+
+Vaults are on-chain liquidity containers that hold the assets backing an Axis strategy. Deployments are submitted as Jito bundles for MEV protection. Vault metadata is persisted to the Axis database after successful bundle submission.
+
+**Base URL:** `https://axis-api.yusukekikuta-05.workers.dev`
+
+---
+
+## GET /vaults
+
+Returns all vaults stored in the Axis database.
+
+### Response
+
+An array of vault objects. The shape of each vault reflects the columns in the `vaults` table.
+
+<ResponseField name="id" type="string">Vault UUID.</ResponseField>
+<ResponseField name="name" type="string">Vault display name.</ResponseField>
+<ResponseField name="symbol" type="string">Token symbol for the vault share token.</ResponseField>
+<ResponseField name="description" type="string">Vault description.</ResponseField>
+<ResponseField name="creator" type="string">Creator wallet address.</ResponseField>
+<ResponseField name="strategy_type" type="string">Rebalancing strategy — e.g. `"Weekly"`.</ResponseField>
+<ResponseField name="management_fee" type="number">Annual management fee as a decimal — e.g. `0.95` for 0.95%.</ResponseField>
+<ResponseField name="min_liquidity" type="number">Minimum liquidity required in USD.</ResponseField>
+<ResponseField name="composition" type="object">Token allocation composition object.</ResponseField>
+<ResponseField name="image_url" type="string">Vault artwork URL.</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url https://axis-api.yusukekikuta-05.workers.dev/vaults
+```
+
+---
+
+## GET /vaults/prepare-deployment
+
+Returns a randomly selected Jito tip account and the minimum tip amount required for MEV-protected vault deployment. Call this before constructing your deployment transaction to obtain the correct tip account public key.
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="tipAccount" type="string" required>
+  Jito tip account public key to include in the transaction.
+</ResponseField>
+
+<ResponseField name="minTip" type="number" required>
+  Minimum tip in lamports. Always `1000`.
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url https://axis-api.yusukekikuta-05.workers.dev/vaults/prepare-deployment
+```
+
+---
+
+## POST /vaults/deploy
+
+Submits a signed transaction as a Jito bundle for MEV-protected on-chain deployment, then persists vault metadata to the database.
+
+<Warning>
+  `signedTransaction` is required. The endpoint throws `"Missing signed transaction"` if it is absent and no bundle is submitted.
+</Warning>
+
+<ParamField body="signedTransaction" type="string" required>
+  Base58-encoded signed transaction to include in the Jito bundle.
+</ParamField>
+
+<ParamField body="metadata" type="object">
+  Vault metadata to persist after successful bundle submission.
+
+  <Expandable title="metadata properties">
+    <ParamField body="metadata.name" type="string" required>
+      Vault display name.
+    </ParamField>
+    <ParamField body="metadata.symbol" type="string" required>
+      Token symbol for the vault share token.
+    </ParamField>
+    <ParamField body="metadata.description" type="string">
+      Vault description.
+    </ParamField>
+    <ParamField body="metadata.creator" type="string" required>
+      Creator wallet address.
+    </ParamField>
+    <ParamField body="metadata.strategy" type="string">
+      Rebalancing strategy type. Defaults to `"Weekly"`.
+    </ParamField>
+    <ParamField body="metadata.fee" type="number">
+      Annual management fee as a decimal. Defaults to `0.95`.
+    </ParamField>
+    <ParamField body="metadata.minLiquidity" type="number">
+      Minimum liquidity in USD. Defaults to `1000`.
+    </ParamField>
+    <ParamField body="metadata.composition" type="object">
+      Token allocation composition.
+    </ParamField>
+    <ParamField body="metadata.imageUrl" type="string">
+      Vault artwork URL.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="vaultId" type="string">
+  Optional pre-assigned vault UUID. A random UUID is generated when omitted.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="bundleId" type="string" required>
+  Jito bundle ID returned after successful submission.
+</ResponseField>
+
+<ResponseField name="vaultId" type="string" required>
+  UUID of the created vault record.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/vaults/deploy \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "signedTransaction": "5J7Xk2...base58encodedtx...Qm9",
+    "metadata": {
+      "name": "DeFi Alpha Vault",
+      "symbol": "DALPHA",
+      "description": "Concentrated DeFi exposure across top protocols",
+      "creator": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+      "strategy": "Weekly",
+      "fee": 0.95,
+      "minLiquidity": 1000,
+      "composition": [
+        { "symbol": "JUP", "weight": 40 },
+        { "symbol": "RAY", "weight": 35 },
+        { "symbol": "ORCA", "weight": 25 }
+      ],
+      "imageUrl": "https://example.com/vault-art.png"
+    }
+  }'
+```
+
+---
+
+## POST /vaults
+
+Creates a vault record directly without submitting an on-chain transaction. Use this for off-chain vault registration or when the transaction has already been processed by other means.
+
+<ParamField body="name" type="string" required>
+  Vault display name.
+</ParamField>
+
+<ParamField body="symbol" type="string" required>
+  Token symbol for the vault share token.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Vault description.
+</ParamField>
+
+<ParamField body="creator" type="string" required>
+  Creator wallet address.
+</ParamField>
+
+<ParamField body="strategy_type" type="string">
+  Rebalancing strategy type.
+</ParamField>
+
+<ParamField body="management_fee" type="number">
+  Annual management fee as a decimal.
+</ParamField>
+
+<ParamField body="min_liquidity" type="number">
+  Minimum liquidity in USD.
+</ParamField>
+
+<ParamField body="composition" type="object">
+  Token allocation composition.
+</ParamField>
+
+<ParamField body="image_url" type="string">
+  Vault artwork URL.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  UUID of the newly created vault record.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/vaults \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "name": "DeFi Alpha Vault",
+    "symbol": "DALPHA",
+    "description": "Concentrated DeFi exposure",
+    "creator": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "strategy_type": "Weekly",
+    "management_fee": 0.95,
+    "min_liquidity": 1000,
+    "composition": [
+      { "symbol": "JUP", "weight": 40 },
+      { "symbol": "RAY", "weight": 60 }
+    ],
+    "image_url": "https://example.com/vault-art.png"
+  }'
+```

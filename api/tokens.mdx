@@ -1,0 +1,148 @@
+---
+title: 'Tokens'
+description: 'Fetch Solana token listings, search the Jupiter registry, and retrieve price history.'
+---
+
+The Tokens API provides token data for building strategy allocations. Market data is sourced from CoinGecko (top 50 tokens) with a 60-second server-side cache, while token search is powered by the Jupiter token registry.
+
+**Base URL:** `https://axis-api.yusukekikuta-05.workers.dev`
+
+---
+
+## GET /tokens
+
+Returns the top 50 Solana ecosystem tokens by market cap, sourced from CoinGecko. Results are cached server-side for 60 seconds. When CoinGecko is unavailable the most recent cached data is returned with `source: "stale"`.
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="tokens" type="object[]" required>
+  Array of up to 50 token objects.
+
+  <Expandable title="token properties">
+    <ResponseField name="symbol" type="string">Uppercase ticker symbol — e.g. `"SOL"`.</ResponseField>
+    <ResponseField name="name" type="string">Full token name — e.g. `"Solana"`.</ResponseField>
+    <ResponseField name="address" type="string">CoinGecko coin ID used as the token address in this context — e.g. `"solana"`.</ResponseField>
+    <ResponseField name="price" type="number">Current USD price.</ResponseField>
+    <ResponseField name="change24h" type="number">24-hour price change percentage.</ResponseField>
+    <ResponseField name="logoURI" type="string">Token logo image URL.</ResponseField>
+    <ResponseField name="marketCap" type="number">Market capitalisation in USD.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="source" type="string" required>
+  Data origin. One of:
+  - `"cache"` — served from the in-memory cache (less than 60 seconds old)
+  - `"api"` — freshly fetched from CoinGecko
+  - `"stale"` — CoinGecko request failed; stale cached data returned
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url https://axis-api.yusukekikuta-05.workers.dev/tokens
+```
+
+---
+
+## GET /tokens/search
+
+Searches the Jupiter token registry by name or symbol. Use this to let users find specific tokens when composing a strategy.
+
+<Note>
+  This endpoint is powered by Jupiter's token search API (`https://lite-api.jup.ag`). Results reflect Jupiter's on-chain token list and may include long-tail tokens not present in the `/tokens` listing.
+</Note>
+
+<ParamField query="q" type="string" required>
+  Search query — token name or symbol fragment. An empty string returns an empty result set.
+</ParamField>
+
+<ParamField query="limit" type="number" default="20">
+  Maximum number of results to return.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="tokens" type="object[]" required>
+  Matching tokens from the Jupiter registry.
+
+  <Expandable title="token properties">
+    <ResponseField name="symbol" type="string">Token symbol.</ResponseField>
+    <ResponseField name="name" type="string">Token name.</ResponseField>
+    <ResponseField name="address" type="string">Solana mint address.</ResponseField>
+    <ResponseField name="decimals" type="number">Token decimal places.</ResponseField>
+    <ResponseField name="logoURI" type="string">Token logo URL.</ResponseField>
+    <ResponseField name="price" type="number">Current USD price when available.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+
+```bash search by symbol
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/tokens/search?q=JUP&limit=10'
+```
+
+```bash search by name
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/tokens/search?q=Jupiter&limit=5'
+```
+
+</CodeGroup>
+
+---
+
+## GET /tokens/:address/history
+
+Returns historical price data for a single token. Use this to render sparklines or price charts in the strategy builder.
+
+<ParamField path="address" type="string" required>
+  Solana mint address of the token.
+</ParamField>
+
+<ParamField query="interval" type="string" default="1d">
+  Time interval for data points. One of:
+  - `1h` — hourly data
+  - `1d` — daily data (default)
+  - `1w` — weekly data
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success. `false` with HTTP 404 when history is not available for the requested token.
+</ResponseField>
+
+<ResponseField name="history" type="object[]" required>
+  Array of price data points for the requested interval.
+
+  <Expandable title="price point properties">
+    <ResponseField name="time" type="number">Unix timestamp for this data point.</ResponseField>
+    <ResponseField name="price" type="number">Token USD price at this timestamp.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+
+```bash hourly
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/tokens/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/history?interval=1h'
+```
+
+```bash daily
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/tokens/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/history?interval=1d'
+```
+
+```bash weekly
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/tokens/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/history?interval=1w'
+```
+
+</CodeGroup>

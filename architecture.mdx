@@ -1,0 +1,426 @@
+---
+title: "Architecture"
+description: "How the Axis Protocol monorepo is structured — frontend, backend, smart contracts, and the data flow between them."
+---
+
+Axis Protocol is a monorepo with four packages. The frontend talks to a Cloudflare Workers backend and directly to the Solana blockchain via the Kagemusha Anchor program.
+
+## Repository structure
+
+```
+Axis_MVP/
+├── axis-agent/          # React/Vite frontend (main user interface)
+├── axis-api/            # Cloudflare Workers backend (Hono + D1)
+├── kagemusha-program/   # Solana smart contracts (Anchor framework)
+├── axis-mobile/         # Future Android app (React Native / Expo)
+├── package.json         # Workspace root
+└── pnpm-workspace.yaml  # pnpm monorepo configuration
+```
+
+<CardGroup cols={2}>
+  <Card title="axis-agent" icon="browser">
+    React 19 + Vite SPA. The primary interface for creating strategies, discovering investments, and managing profiles. Deployed to Cloudflare Pages.
+  </Card>
+  <Card title="axis-api" icon="server">
+    Hono-based REST API running on Cloudflare Workers. Handles user management, strategy CRUD, token data aggregation, and the devnet faucet. Uses Cloudflare D1 as its SQL database.
+  </Card>
+  <Card title="kagemusha-program" icon="file-contract">
+    Anchor-based Solana program deployed to Devnet at `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd`. Manages strategy vaults, user positions, deposits, withdrawals, and Jupiter-powered rebalances.
+  </Card>
+  <Card title="axis-mobile" icon="mobile">
+    Planned React Native / Expo app for Android. Not yet released. References the same backend API as `axis-agent`.
+  </Card>
+</CardGroup>
+
+---
+
+## Frontend architecture (`axis-agent`)
+
+### Application shell
+
+`axis-agent` is a single-route SPA. There is no client-side router — instead, `Home.tsx` acts as the top-level orchestrator, maintaining a `view` state variable that switches between four internal views:
+
+```typescript
+// src/Home.tsx
+type View = 'DISCOVER' | 'CREATE' | 'PROFILE' | 'STRATEGY_DETAIL';
+```
+
+Each view is conditionally rendered inside `Home.tsx`. The `STRATEGY_DETAIL` view uses Framer Motion to slide up from the bottom as a full-screen overlay, with the browser history API managing the back button.
+
+### Data flow
+
+```
+React Components
+  ↓
+Zustand store (useTacticalStore)   — strategy creation workflow state
+ToastContext                        — global notification system
+Custom hooks (useWallet, useConnection)
+  ↓
+Services layer (fetch-based API clients)
+  ↓
+External APIs        Solana Devnet RPC
+axis-api backend     Kagemusha program (Anchor)
+Jupiter API          DexScreener / CoinGecko
+```
+
+### Services layer (`src/services/`)
+
+<AccordionGroup>
+  <Accordion title="api.ts — Backend REST client" defaultOpen={true}>
+    The primary HTTP client for `axis-api`. All requests target:
+
+    ```typescript
+    const API_BASE = import.meta.env.VITE_API_URL
+      || 'https://axis-api.yusukekikuta-05.workers.dev';
+    ```
+
+    The client implements an in-memory cache with per-endpoint TTLs:
+
+    | Endpoint category | Cache TTL |
+    |-------------------|-----------|
+    | User profile | 2 minutes |
+    | Strategy lists | 60 seconds |
+    | Token list | 5 minutes |
+    | SOL price | 30 seconds |
+    | Leaderboard | 60 seconds |
+
+    Cache entries are invalidated by prefix after mutations (e.g., creating a strategy invalidates `strats_*` and `discover_*`).
+  </Accordion>
+  <Accordion title="kagemusha.ts — On-chain program client">
+    Wraps `@coral-xyz/anchor` 0.29 to interact with the Kagemusha smart contract. The program ID is hardcoded:
+
+    ```typescript
+    const PROGRAM_ID = new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd');
+    ```
+
+    Key PDAs used:
+
+    | PDA seeds | Account |
+    |-----------|---------|
+    | `["strategy", owner, name]` | Strategy vault |
+    | `["position", strategy, user]` | User position |
+    | `["vault_sol", strategy]` | SOL vault |
+
+    All transactions attempt to delegate gas fees to the backend (`POST /fee-payer/sign`). If the backend is unavailable, the user pays gas directly as a fallback.
+  </Accordion>
+  <Accordion title="jupiter.ts — Token list and price data">
+    Fetches the Jupiter token list through the Axis API proxy (`GET /api/jupiter/tokens`). Results are cached in memory for the session lifetime.
+
+    Token search uses a four-stage fallback:
+    1. Backend search (`GET /api/jupiter/search?q=...`)
+    2. DexScreener search (for new meme coins not on Jupiter)
+    3. Client-side filtering of the cached token list
+    4. Direct RPC + DexScreener lookup for raw mint addresses
+
+    Token decimals are always fetched from the Solana mainnet RPC (`getTokenSupply`) to ensure on-chain math is correct regardless of listing metadata.
+  </Accordion>
+  <Accordion title="coingecko.ts — Market data">
+    Fetches USD prices with batched requests and a 5-minute client-side cache. Used for portfolio valuation in the PROFILE and STRATEGY_DETAIL views.
+  </Accordion>
+  <Accordion title="dexscreener.ts / geckoterminal.ts — Additional market data">
+    Supplementary price sources consulted when CoinGecko lacks data for a specific token, primarily for long-tail SPL tokens and newly launched meme coins.
+  </Accordion>
+</AccordionGroup>
+
+### State management
+
+Axis uses two state systems in parallel:
+
+**Zustand (`useTacticalStore`)** manages the multi-step strategy creation workflow. The store tracks:
+- Current creation step
+- Token allocations (array of `TokenAllocation`)
+- Strategy config (name, ticker, description)
+- Generated AI tactics and directive input
+
+**`@solana/wallet-adapter-react` context** manages wallet connection state. The `useWallet` hook exposes `connected`, `publicKey`, and `signTransaction`. The network is fixed to **Devnet**.
+
+### Component organization
+
+```
+src/components/
+├── create/              # Strategy creation wizard (ETFScrollFlow, DeploymentBlueprint, etc.)
+│   └── manual/          # Manual token builder (MobileBuilder, DesktopBuilder)
+├── discover/            # Strategy browsing (DiscoverView, StrategyDetailView)
+├── profile/             # User profile (ProfileView)
+└── common/              # Shared UI (Toast, PriceChart, ProfileDrawer, FloatingNav, etc.)
+```
+
+The creation wizard (`create/`) contains the most components — 23 in total — because the strategy creation flow is the core user journey.
+
+### Styling
+
+Tailwind CSS 4 with a custom design system:
+
+| Token | Value |
+|-------|-------|
+| Background | `#0C0A09` (deep black) |
+| Primary accent | `#D97706` (amber/bronze) |
+| Secondary accent | `#F59E0B` (gold) |
+| Body font | Times New Roman (serif) |
+| Effect class | `.glass` — frosted glassmorphism |
+
+Mobile-specific overrides live in `src/mobile-styles.css`.
+
+---
+
+## Backend architecture (`axis-api`)
+
+### Runtime and framework
+
+`axis-api` runs on **Cloudflare Workers** using the **Hono** web framework. The entry point is `src/app.ts`:
+
+```typescript
+// src/app.ts
+const app = new Hono<{ Bindings: Bindings }>()
+app.route('/auth', authRoutes);
+app.route('/', userRoutes);
+app.route('/', vaultRoutes);
+app.route('/', miscRoutes);
+app.route('/', kagemushaRoutes);
+app.route('/api/jupiter', jupiterRouter);
+app.route('/api/dflow', dflowRoutes);
+// ...
+```
+
+Routes are split into domain modules under `src/routes/`. CORS is enabled globally for `*` origins.
+
+### Database
+
+Cloudflare **D1** (SQLite at the edge) is bound as `axis_db`. Key tables inferred from the codebase:
+
+| Table | Purpose |
+|-------|---------|
+| `users` | Wallet addresses, usernames, XP totals, rank tiers |
+| `strategies` | Deployed strategies, token composition, TVL |
+| `watchlist` | User–strategy watch relationships |
+| `investments` | Per-user investment records (USD amount per strategy) |
+| `xp_ledger` | Audit log for all XP events |
+| `strategy_price_snapshots` | Historical price data for performance charts |
+| `strategy_deployment_baseline` | Baseline price recorded at deployment (for normalized performance) |
+
+### Scheduled jobs (cron)
+
+The Workers `scheduled` handler runs two recurring tasks:
+
+- **Price snapshot** — runs on every cron trigger; captures current token prices into the database for chart data.
+- **Holding XP distribution** — runs hourly (`0 * * * *`); distributes XP to strategy owners proportional to their TVL, capped at $5,000/user. Referrers receive 10% of their referree's earned XP.
+
+### Key API endpoints
+
+<Tabs>
+  <Tab title="Users">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `GET` | `/user?wallet=<pubkey>` | Fetch or create user profile |
+    | `POST` | `/user` | Update profile (name, bio, avatar) |
+    | `POST` | `/register` | Register with invite code |
+    | `POST` | `/users/:pubkey/checkin` | Daily check-in for XP |
+    | `GET` | `/users/:pubkey/invested` | List strategies user has deposited into |
+    | `GET` | `/users/:pubkey/watchlist` | User's watchlisted strategies |
+    | `GET` | `/leaderboard?sort=points\|volume\|created` | Global leaderboard |
+  </Tab>
+  <Tab title="Strategies">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `GET` | `/discover?limit=50&offset=0` | Browse all public strategies |
+    | `GET` | `/strategies/:pubkey` | List strategies by owner |
+    | `GET` | `/strategies/id/:id` | Fetch single strategy by ID |
+    | `POST` | `/strategies` | Register a newly deployed strategy |
+    | `GET` | `/strategies/:id/chart?period=7d&type=line` | Price chart data |
+    | `POST` | `/strategies/:id/watchlist` | Toggle watchlist status |
+  </Tab>
+  <Tab title="Deployment">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `GET` | `/prepare-deployment` | Pre-deployment checks |
+    | `POST` | `/deploy` | Submit deployment with transaction signature |
+    | `POST` | `/fee-payer/sign` | Backend co-signs transaction as fee payer |
+    | `POST` | `/claim` | Devnet SOL faucet |
+  </Tab>
+  <Tab title="Tokens">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `GET` | `/tokens` | Full token list |
+    | `GET` | `/tokens/search?q=...&limit=20` | Token search |
+    | `GET` | `/tokens/:address/history?interval=1d` | Price history |
+    | `GET` | `/price/sol` | Current SOL/USD price |
+    | `GET` | `/api/jupiter/tokens` | Proxied Jupiter token list |
+    | `GET` | `/api/jupiter/prices?ids=...` | Proxied Jupiter prices |
+    | `GET` | `/api/jupiter/search?q=...` | Proxied Jupiter search |
+    | `GET` | `/api/jupiter/trending` | Trending tokens |
+  </Tab>
+</Tabs>
+
+---
+
+## Smart contract (`kagemusha-program`)
+
+### Program overview
+
+The Kagemusha program is an Anchor-based Solana program deployed to Devnet:
+
+```
+Program ID: 2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd
+Framework: Anchor 0.29
+Network:   Solana Devnet
+```
+
+### Account types
+
+**`Strategy` (StrategyVault)**
+
+```rust
+// Derived PDA: ["strategy", owner, name]
+pub struct Strategy {
+    pub owner: Pubkey,
+    pub name: String,        // max 32 chars
+    pub strategy_type: u8,   // 0=Sniper, 1=Fortress, 2=Wave
+    pub target_weights: Vec<u16>, // basis points, sum = 10000
+    pub num_tokens: u8,
+    pub is_active: bool,
+    pub tvl: u64,
+    pub fees_collected: u64,
+    pub last_rebalance: i64,
+}
+```
+
+**`UserPosition`**
+
+```rust
+// Derived PDA: ["position", strategy, user]
+pub struct UserPosition {
+    pub vault: Pubkey,
+    pub lp_shares: u64,
+    pub entry_value: u64,    // for PnL calculation
+}
+```
+
+### Instructions
+
+<AccordionGroup>
+  <Accordion title="initialize_strategy" defaultOpen={true}>
+    Creates a new strategy vault. Called once per strategy.
+
+    ```rust
+    pub fn initialize_strategy(
+        ctx: Context<InitializeStrategy>,
+        name: String,           // max 32 chars
+        strategy_type: u8,      // 0, 1, or 2
+        target_weights: Vec<u16>, // must sum to 10000
+    ) -> Result<()>
+    ```
+
+    Weights are expressed in basis points (1 basis point = 0.01%). The frontend converts percentage weights before calling this instruction:
+
+    ```typescript
+    // kagemusha.ts
+    const targetWeights = new Array(10).fill(0);
+    params.tokens.forEach((t, i) => {
+      if (i < 10) targetWeights[i] = Math.floor(t.weight * 100);
+    });
+    // Correct rounding error
+    const sum = targetWeights.reduce((a, b) => a + b, 0);
+    if (sum !== 10000) targetWeights[0] += 10000 - sum;
+    ```
+  </Accordion>
+  <Accordion title="deposit / deposit_sol">
+    Deposits tokens or native SOL into a strategy vault. Creates or updates the caller's `UserPosition` account. Anyone can deposit into any active strategy.
+
+    The SOL vault PDA is derived from `["vault_sol", strategy]`.
+  </Accordion>
+  <Accordion title="tactical_rebalance">
+    Executes a Jupiter swap to rebalance the vault's token composition. Only callable by the strategy `owner`. Collects a **0.5% protocol fee** on the swap amount.
+
+    ```rust
+    pub fn tactical_rebalance(
+        ctx: Context<Rebalance>,
+        amount_in: u64,
+        minimum_amount_out: u64,  // slippage protection
+        route_data: Vec<u8>,      // Jupiter route bytes
+    ) -> Result<()>
+    ```
+  </Accordion>
+  <Accordion title="withdraw / withdraw_sol">
+    Withdraws tokens or SOL from a strategy vault. Callable by the position owner. In the current MVP, `withdraw_sol` uses shares as an input; the conversion from shares to lamports is 1:1 for simplicity.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Multi-step strategy creation flow
+
+The strategy creation UI follows a linear scroll-based flow managed by `ETFScrollFlow.tsx`:
+
+```
+Section 1: Hero
+     ↓  (scroll)
+Section 2: Token Builder   — select tokens and set weights
+     ↓  (scroll / "Next Step")
+Section 3: Identity        — name, ticker, description
+     ↓  (scroll / "Review ETF")
+Section 4: DeploymentBlueprint — review and deploy on-chain
+     ↓  (on success)
+DISCOVER view              — strategy appears in the feed
+```
+
+The internal step model used in `KagemushaFlow`:
+
+```typescript
+type CreateStep = 'LANDING' | 'BUILDER' | 'BLUEPRINT' | 'DASHBOARD' | 'REBALANCE';
+```
+
+`Home.tsx` listens to `onStepChange` events from `KagemushaFlow`. When the step becomes `DASHBOARD`, the app navigates to the DISCOVER view so the user can see their newly published strategy.
+
+<Info>
+  The `CLAUDE.md` file in `axis-agent/` references an older step model (`DIRECTIVE → MATRIX → SIMULATION → ASSEMBLY → DEPLOYMENT`) that was used in a previous AI-powered flow. The current production flow is the scroll-based `ETFScrollFlow` described above.
+</Info>
+
+---
+
+## Full data flow: strategy creation
+
+```
+User selects tokens in Builder
+       ↓
+useManualDashboard hook maintains portfolio[] state
+       ↓
+User fills Identity form (name, ticker, description)
+       ↓
+User clicks "Review ETF" → DeploymentBlueprint renders
+       ↓
+User clicks "Deploy"
+       ↓
+KagemushaService.initializeStrategy(connection, wallet, params)
+  1. Build Anchor transaction (initializeStrategy instruction)
+  2. Serialize → POST /fee-payer/sign → backend co-signs
+  3. wallet.signTransaction(tx)
+  4. connection.sendRawTransaction(signedTx)
+  5. connection.confirmTransaction(signature)
+       ↓
+api.createStrategy({ owner_pubkey, name, ticker, tokens, address })
+  → POST https://axis-api.yusukekikuta-05.workers.dev/strategies
+       ↓
+api.deploy(signature, metadata)
+  → POST https://axis-api.yusukekikuta-05.workers.dev/deploy
+       ↓
+onDeployComplete(strategyId) → Home navigates to DISCOVER
+```
+
+---
+
+## Key libraries
+
+<CardGroup cols={2}>
+  <Card title="Frontend" icon="browser">
+    React 19, TypeScript, Vite, Tailwind CSS 4, Framer Motion, Radix UI, Headless UI, Lucide React, Recharts, Lightweight Charts, Three.js (`@react-three/fiber`), clsx, tailwind-merge, html2canvas
+  </Card>
+  <Card title="Solana" icon="link">
+    `@solana/web3.js`, `@coral-xyz/anchor` 0.29, `@solana/spl-token`, `@solana/wallet-adapter-react`
+  </Card>
+  <Card title="Backend" icon="server">
+    Hono, Cloudflare Workers, Cloudflare D1, mimetext (email)
+  </Card>
+  <Card title="Dev tooling" icon="wrench">
+    pnpm workspaces, Vite, TypeScript, ESLint, Prettier, Wrangler (Cloudflare deployment)
+  </Card>
+</CardGroup>

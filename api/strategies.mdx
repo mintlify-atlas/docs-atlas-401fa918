@@ -1,0 +1,374 @@
+---
+title: 'Strategies'
+description: 'Create, discover, and manage Axis investment strategies.'
+---
+
+Strategies are the core building block of Axis. They define a named portfolio of Solana tokens with relative weights. This reference covers AI-powered analysis, public discovery, CRUD operations, and performance data.
+
+**Base URL:** `https://axis-api.yusukekikuta-05.workers.dev`
+
+---
+
+## POST /analyze
+
+Use the Kagemusha AI engine to generate a set of strategy allocations from a plain-English investment directive. The model returns two or three candidate strategies with token weights calibrated to the directive's risk profile.
+
+<ParamField body="directive" type="string" required>
+  Plain-English investment goal or theme — e.g. `"High-growth DeFi exposure"` or `"Conservative stablecoin yield"`.
+</ParamField>
+
+<ParamField body="tags" type="string[]">
+  Optional topic tags that focus the generation — e.g. `["DeFi", "Layer1"]`.
+</ParamField>
+
+<ParamField body="customInput" type="string">
+  Free-form supplementary context passed alongside the directive.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategies" type="Strategy[]" required>
+  AI-generated strategy candidates.
+
+  <Expandable title="Strategy properties">
+    <ResponseField name="id" type="string">UUID assigned to the strategy.</ResponseField>
+    <ResponseField name="name" type="string">Human-readable strategy name.</ResponseField>
+    <ResponseField name="ticker" type="string">Short ticker symbol — e.g. `"DEFMAX"`.</ResponseField>
+    <ResponseField name="type" type="string">`AGGRESSIVE` | `BALANCED` | `CONSERVATIVE`</ResponseField>
+    <ResponseField name="description" type="string">One-sentence strategy summary.</ResponseField>
+    <ResponseField name="tokens" type="TokenAllocation[]">
+      Token allocations.
+      <Expandable title="TokenAllocation properties">
+        <ResponseField name="symbol" type="string">Token symbol.</ResponseField>
+        <ResponseField name="mint" type="string">Solana mint address.</ResponseField>
+        <ResponseField name="weight" type="number">Allocation weight (0–100).</ResponseField>
+        <ResponseField name="logoURI" type="string">Token logo URL.</ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="metrics" type="object">
+      <Expandable title="metrics properties">
+        <ResponseField name="expectedApy" type="number">Projected annual yield.</ResponseField>
+        <ResponseField name="riskScore" type="number">Risk score 0–10.</ResponseField>
+        <ResponseField name="winRate" type="number">Historical win rate 0–1.</ResponseField>
+        <ResponseField name="sharpeRatio" type="number">Sharpe ratio.</ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/analyze \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "directive": "High-growth DeFi exposure with moderate risk",
+    "tags": ["DeFi", "Layer1"],
+    "customInput": "Prefer tokens with over $500M market cap"
+  }'
+```
+
+---
+
+## GET /discover
+
+Returns all active strategies sorted by TVL descending. Use this to populate the public discovery feed.
+
+<ParamField query="limit" type="number" default="50">
+  Number of strategies to return. Maximum 50.
+</ParamField>
+
+<ParamField query="offset" type="number" default="0">
+  Pagination offset.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategies" type="StrategyPreview[]" required>
+  Active strategies ordered by `tvl DESC`, then `total_deposited DESC`, then `created_at DESC`.
+
+  <Expandable title="StrategyPreview properties">
+    <ResponseField name="id" type="string">Strategy UUID.</ResponseField>
+    <ResponseField name="ownerPubkey" type="string">Creator wallet address.</ResponseField>
+    <ResponseField name="name" type="string">Strategy name.</ResponseField>
+    <ResponseField name="ticker" type="string">Short ticker symbol.</ResponseField>
+    <ResponseField name="tokens" type="TokenAllocation[]">Token allocations.</ResponseField>
+    <ResponseField name="config" type="object">Arbitrary strategy configuration.</ResponseField>
+    <ResponseField name="tvl" type="number">Total value locked in SOL.</ResponseField>
+    <ResponseField name="mintAddress" type="string">AXIS token mint address for this strategy.</ResponseField>
+    <ResponseField name="vaultAddress" type="string">On-chain vault address.</ResponseField>
+    <ResponseField name="createdAt" type="number">Unix timestamp of creation.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/discover?limit=20&offset=0'
+```
+
+---
+
+## GET /strategies/:pubkey
+
+Returns all strategies owned by the given wallet address, ordered by creation date descending.
+
+<ParamField path="pubkey" type="string" required>
+  Solana wallet address of the strategy owner.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategies" type="Strategy[]" required>
+  All strategies belonging to the wallet.
+
+  <Expandable title="Strategy properties">
+    <ResponseField name="id" type="string">Strategy UUID.</ResponseField>
+    <ResponseField name="ownerPubkey" type="string">Creator wallet address.</ResponseField>
+    <ResponseField name="name" type="string">Strategy name.</ResponseField>
+    <ResponseField name="ticker" type="string">Ticker symbol.</ResponseField>
+    <ResponseField name="type" type="string">`AGGRESSIVE` | `BALANCED` | `CONSERVATIVE` | `MANUAL`</ResponseField>
+    <ResponseField name="tokens" type="TokenAllocation[]">Token allocations parsed from composition.</ResponseField>
+    <ResponseField name="config" type="object">Strategy configuration object.</ResponseField>
+    <ResponseField name="description" type="string">Strategy description.</ResponseField>
+    <ResponseField name="tvl" type="number">Total value locked.</ResponseField>
+    <ResponseField name="totalDeposited" type="number">Cumulative deposits in SOL.</ResponseField>
+    <ResponseField name="status" type="string">Strategy status — typically `active`.</ResponseField>
+    <ResponseField name="mintAddress" type="string">AXIS token mint address.</ResponseField>
+    <ResponseField name="vaultAddress" type="string">On-chain vault address.</ResponseField>
+    <ResponseField name="createdAt" type="number">Unix creation timestamp.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+```
+
+---
+
+## GET /strategies/id/:strategyId
+
+Returns a single strategy by its UUID.
+
+<Note>
+  This route must be called before `GET /strategies/:pubkey` when resolving a strategy by ID, because the router matches `:pubkey` first if you pass a UUID without the `id/` prefix.
+</Note>
+
+<ParamField path="strategyId" type="string" required>
+  UUID of the strategy.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategy" type="object" required>
+  Single strategy record.
+
+  <Expandable title="Strategy properties">
+    <ResponseField name="id" type="string">Strategy UUID.</ResponseField>
+    <ResponseField name="ownerPubkey" type="string">Creator wallet address.</ResponseField>
+    <ResponseField name="name" type="string">Strategy name.</ResponseField>
+    <ResponseField name="ticker" type="string">Ticker symbol.</ResponseField>
+    <ResponseField name="type" type="string">Strategy type.</ResponseField>
+    <ResponseField name="tokens" type="TokenAllocation[]">Token allocations.</ResponseField>
+    <ResponseField name="config" type="object">Configuration object.</ResponseField>
+    <ResponseField name="description" type="string">Description.</ResponseField>
+    <ResponseField name="tvl" type="number">Total value locked.</ResponseField>
+    <ResponseField name="totalDeposited" type="number">Cumulative deposits.</ResponseField>
+    <ResponseField name="status" type="string">Strategy status.</ResponseField>
+    <ResponseField name="mintAddress" type="string">AXIS token mint address.</ResponseField>
+    <ResponseField name="vaultAddress" type="string">On-chain vault address.</ResponseField>
+    <ResponseField name="createdAt" type="number">Unix creation timestamp.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/id/3fa85f64-5717-4562-b3fc-2c963f66afa6'
+```
+
+---
+
+## POST /strategies
+
+Creates a new strategy or updates an existing one. The record is upserted based on the combination of `owner_pubkey` and `name` — if a strategy with the same owner and name already exists, its fields are updated.
+
+<ParamField body="owner_pubkey" type="string" required>
+  Solana wallet address of the strategy owner.
+</ParamField>
+
+<ParamField body="name" type="string" required>
+  Strategy name. Used together with `owner_pubkey` as the upsert key.
+</ParamField>
+
+<ParamField body="ticker" type="string">
+  Short ticker symbol — e.g. `"DEFMAX"`.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Human-readable description.
+</ParamField>
+
+<ParamField body="type" type="string">
+  Strategy type. One of `AGGRESSIVE`, `BALANCED`, `CONSERVATIVE`, or `MANUAL`. Defaults to `MANUAL`.
+</ParamField>
+
+<ParamField body="tokens" type="TokenAllocation[]">
+  Array of token allocations. Each element must include `symbol`, `mint`, and `weight`.
+</ParamField>
+
+<ParamField body="address" type="string">
+  On-chain program address associated with this strategy.
+</ParamField>
+
+<ParamField body="config" type="object">
+  Arbitrary strategy configuration stored as JSON.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategyId" type="string" required>
+  UUID of the created or updated strategy.
+</ResponseField>
+
+<ResponseField name="updated" type="boolean">
+  Present and `true` when an existing record was updated rather than inserted.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/strategies \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "owner_pubkey": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "name": "DeFi Alpha",
+    "ticker": "DALPHA",
+    "description": "Concentrated DeFi exposure across top protocols",
+    "type": "AGGRESSIVE",
+    "tokens": [
+      { "symbol": "JUP", "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "weight": 40 },
+      { "symbol": "RAY", "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", "weight": 35 },
+      { "symbol": "ORCA", "mint": "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", "weight": 25 }
+    ],
+    "address": "2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd",
+    "config": { "rebalanceFrequency": "weekly" }
+  }'
+```
+
+---
+
+## GET /strategies/:id/performance
+
+Returns normalized price performance metrics for a deployed strategy. Prices are calculated relative to the deployment baseline (`baseline_price = 100`).
+
+<ParamField path="id" type="string" required>
+  Strategy UUID.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="current_price" type="number">
+  Normalized index price. `null` if no snapshot data exists.
+</ResponseField>
+
+<ResponseField name="change_24h" type="number">
+  Percentage change over the last 24 hours. `null` if insufficient history.
+</ResponseField>
+
+<ResponseField name="change_7d" type="number">
+  Percentage change over the last 7 days. `null` if insufficient history.
+</ResponseField>
+
+<ResponseField name="change_since_inception" type="number">
+  Percentage change since deployment baseline. Positive means growth.
+</ResponseField>
+
+<ResponseField name="confidence" type="string">
+  Data confidence level: `OK` (24h and 7d both available), `PARTIAL` (one missing), `NO_DATA`, or `FAIL`.
+</ResponseField>
+
+<ResponseField name="last_updated" type="number">
+  Unix timestamp of the most recent price snapshot.
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/3fa85f64-5717-4562-b3fc-2c963f66afa6/performance'
+```
+
+---
+
+## GET /strategies/:id/chart
+
+Returns 30 days of simulated chart data for a strategy, suitable for rendering a price chart.
+
+<ParamField path="id" type="string" required>
+  Strategy UUID.
+</ParamField>
+
+<ParamField query="type" type="string" default="line">
+  Chart format. `line` returns `{ time, value }` points. `candle` returns `{ time, open, high, low, close }` OHLC bars.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="type" type="string" required>
+  Echoes the requested chart type: `line` or `candle`.
+</ResponseField>
+
+<ResponseField name="data" type="object[]" required>
+  Array of 30 daily data points.
+
+  <Expandable title="Line data point">
+    <ResponseField name="time" type="number">Unix timestamp.</ResponseField>
+    <ResponseField name="value" type="number">Normalized index price.</ResponseField>
+  </Expandable>
+
+  <Expandable title="Candle data point">
+    <ResponseField name="time" type="number">Unix timestamp.</ResponseField>
+    <ResponseField name="open" type="number">Opening price.</ResponseField>
+    <ResponseField name="high" type="number">Daily high.</ResponseField>
+    <ResponseField name="low" type="number">Daily low.</ResponseField>
+    <ResponseField name="close" type="number">Closing price.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+
+```bash line chart
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/3fa85f64-5717-4562-b3fc-2c963f66afa6/chart?type=line'
+```
+
+```bash candle chart
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/3fa85f64-5717-4562-b3fc-2c963f66afa6/chart?type=candle'
+```
+
+</CodeGroup>

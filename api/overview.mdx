@@ -1,0 +1,187 @@
+---
+title: 'API overview'
+description: 'Base URL, request format, response envelope, CORS policy, and available endpoint groups for the Axis Protocol API.'
+keywords: ['axis', 'api', 'rest', 'cloudflare workers', 'hono', 'solana']
+---
+
+The Axis API is a REST API built on [Cloudflare Workers](https://workers.cloudflare.com) using the [Hono](https://hono.dev) framework. All requests and responses use JSON.
+
+## Base URL
+
+```
+https://axis-api.yusukekikuta-05.workers.dev
+```
+
+All endpoints are relative to this base URL. Most endpoints are mounted at the root — there is no `/api` prefix except for Jupiter and DFlow routes.
+
+<Note>
+  The Jupiter swap routes are available at `/api/jupiter/...` and DFlow prediction market routes at `/api/dflow/...`. All other routes are mounted directly at the root.
+</Note>
+
+## Request format
+
+All `POST` and `DELETE` requests must include the `Content-Type: application/json` header and a JSON body.
+
+```bash
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/register \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "wallet_address": "YourSolanaWalletAddress"
+  }'
+```
+
+`GET` requests pass parameters as query string values.
+
+```bash
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/user?wallet=YourSolanaWalletAddress'
+```
+
+## Response format
+
+Every response uses the same JSON envelope.
+
+### Success
+
+```json
+{
+  "success": true,
+  "...": "additional fields vary by endpoint"
+}
+```
+
+### Error
+
+```json
+{
+  "error": "Human-readable error message"
+}
+```
+
+Some endpoints use `{ "success": false, "error": "..." }` for structured error responses. HTTP status codes signal the class of error.
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success, `false` on failure.
+</ResponseField>
+
+<ResponseField name="error" type="string">
+  Present on failure. Human-readable description of what went wrong.
+</ResponseField>
+
+### HTTP status codes
+
+| Code | Meaning |
+|------|---------|
+| `200` | Request succeeded |
+| `400` | Bad request — missing or invalid parameters |
+| `404` | Resource not found |
+| `409` | Conflict — resource already exists |
+| `500` | Internal server error |
+
+## CORS policy
+
+The API allows requests from any origin.
+
+| Setting | Value |
+|---------|-------|
+| `Access-Control-Allow-Origin` | `*` |
+| `Access-Control-Allow-Methods` | `POST`, `GET`, `OPTIONS`, `DELETE` |
+| `Access-Control-Allow-Headers` | `Content-Type`, `Authorization` |
+| `Access-Control-Max-Age` | `600` seconds |
+
+<Tip>
+  Because CORS is fully open, you can call the Axis API directly from browser JavaScript without a proxy.
+</Tip>
+
+## Rate limits
+
+The API does not enforce application-level rate limits. Standard [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/) apply — these include CPU time per request (10 ms on the free plan, 50 ms on paid) and subrequest limits. In practice, most endpoints complete well within those bounds.
+
+## Available endpoints
+
+<CardGroup cols={2}>
+  <Card title="Strategy endpoints" icon="chart-line">
+    AI-powered strategy analysis, discovery, CRUD operations, deployment, and trading.
+  </Card>
+  <Card title="User endpoints" icon="user">
+    Wallet registration, user profile read/write, daily check-in, leaderboard, watchlist, and investment history.
+  </Card>
+  <Card title="Vault endpoints" icon="vault">
+    List vaults and deploy new vaults via Jito bundles.
+  </Card>
+  <Card title="Token endpoints" icon="coins">
+    Solana ecosystem token list, search, and price history.
+  </Card>
+  <Card title="Upload endpoints" icon="image">
+    Upload profile and strategy images.
+  </Card>
+  <Card title="Auth endpoints" icon="key">
+    Twitter OAuth, invite code request, and wallet registration.
+  </Card>
+</CardGroup>
+
+### Strategy endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/analyze` | Generate AI strategy recommendations from a directive |
+| `GET` | `/discover` | Browse all active public strategies |
+| `GET` | `/strategies/:pubkey` | List strategies owned by a wallet |
+| `GET` | `/strategies/id/:strategyId` | Fetch a single strategy by UUID |
+| `POST` | `/strategies` | Create or update a strategy |
+| `POST` | `/deploy` | Deploy a strategy and distribute AXIS tokens |
+| `POST` | `/trade` | Buy or sell AXIS tokens for a strategy |
+| `GET` | `/strategies/:id/chart` | Fetch chart data (line or candle) |
+| `GET` | `/strategies/:id/performance` | Normalized performance with 24 h / 7 d change |
+| `GET` | `/prepare-deployment` | Get a Jito tip account before deployment |
+| `GET` | `/strategies/:id/watchlist` | Check watchlist status for a strategy |
+| `POST` | `/strategies/:id/watchlist` | Toggle a strategy on/off a user's watchlist |
+
+### User endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/register` | Register a new wallet; returns the user's invite code |
+| `GET` | `/user` | Fetch a user profile by wallet address (`?wallet=`) |
+| `POST` | `/user` | Create or update a user profile |
+| `POST` | `/users/:wallet/checkin` | Perform daily check-in and earn XP |
+| `GET` | `/leaderboard` | Top 50 users sorted by XP, volume, or strategy count |
+| `GET` | `/users/:wallet/watchlist` | List watchlisted strategies for a wallet |
+| `GET` | `/users/:wallet/invested` | List strategies a wallet has invested in |
+| `POST` | `/user/stats` | Sync PnL and invested amount for a wallet |
+| `POST` | `/request-invite` | Request a system invite code by email |
+| `POST` | `/claim` | Claim devnet USDC from the built-in faucet |
+| `POST` | `/fee-payer/sign` | Backend co-signs a transaction as fee payer (base64) |
+
+### Vault endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/vaults` | List all vaults |
+| `POST` | `/vaults/deploy` | Deploy a new vault via a signed Jito bundle transaction |
+| `GET` | `/vaults/prepare-deployment` | Get a Jito tip account and minimum tip amount |
+| `POST` | `/vaults` | Create a vault record directly |
+
+### Token endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/tokens` | Top 50 Solana ecosystem tokens by market cap |
+| `GET` | `/tokens/search` | Search tokens by name or symbol (`?q=`) |
+| `GET` | `/tokens/:address/history` | Price history for a token (`?interval=1h\|1d\|1w`) |
+
+### Upload endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/upload/image` | Upload a profile or strategy image (`multipart/form-data`) |
+| `GET` | `/upload/image/:filename` | Retrieve an uploaded image by filename |
+
+### Auth endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/auth/twitter` | Start Twitter OAuth flow (`?wallet=`) |
+| `GET` | `/auth/twitter/callback` | Twitter OAuth callback |
+| `POST` | `/request-invite` | Request an invite code by email |

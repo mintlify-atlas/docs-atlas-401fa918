@@ -1,0 +1,189 @@
+---
+title: 'Kagemusha program overview'
+description: 'On-chain strategy vault management for the Axis Protocol, built with Anchor on Solana.'
+keywords: ['kagemusha', 'solana', 'anchor', 'strategy vault', 'PDA', 'devnet']
+---
+
+The Kagemusha program (`影武者`) is the on-chain core of the Axis Protocol. It manages AI-directed strategy vaults on Solana — each vault holds a token composition defined by target weights, accepts deposits from users, and can be rebalanced by the strategy owner through Jupiter swaps.
+
+<CardGroup cols={3}>
+  <Card title="Program ID" icon="fingerprint">
+    `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd`
+  </Card>
+  <Card title="Network" icon="globe">
+    Solana Devnet
+  </Card>
+  <Card title="Framework" icon="code">
+    Anchor 0.29 — IDL version 0.1.0
+  </Card>
+</CardGroup>
+
+## What the program does
+
+Each strategy vault is a Program Derived Address (PDA) that stores the owner's token composition, tracks total value locked (TVL), and accumulates protocol fees. Users deposit SOL or SPL tokens to receive LP shares proportional to their contribution. The strategy owner can trigger a tactical rebalance at any time, routing a swap through Jupiter V6 and paying a 0.5% protocol fee.
+
+```mermaid
+flowchart LR
+    U(User) -->|deposit_sol / deposit| V[StrategyVault PDA]
+    V -->|lp_shares| P[UserPosition PDA]
+    O(Owner) -->|tactical_rebalance| J[Jupiter V6]
+    J -->|swapped tokens| V
+    O -->|withdraw / withdraw_sol| U
+```
+
+## Program accounts
+
+Two account types live on-chain:
+
+| Account | Seeds | Purpose |
+|---|---|---|
+| `StrategyVault` | `["strategy", owner, name]` | Strategy configuration and vault state |
+| `UserPosition` | `["position", strategy, user]` | Per-user LP share tracking |
+
+A third system account — the SOL vault — holds native SOL deposited via `deposit_sol`:
+
+| Account | Seeds | Purpose |
+|---|---|---|
+| SOL vault | `["vault_sol", strategy]` | Native SOL custody |
+
+See [Program accounts](/contracts/program-accounts) for full field-level documentation.
+
+## PDA derivation
+
+Every vault is uniquely identified by the combination of its owner's public key and its name string. Two strategies with the same name created by different owners will have different PDAs.
+
+```typescript
+import { PublicKey } from '@solana/web3.js';
+import { Buffer } from 'buffer';
+
+const PROGRAM_ID = new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd');
+
+// StrategyVault PDA
+const [strategyPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('strategy'), ownerPublicKey.toBuffer(), Buffer.from(strategyName)],
+  PROGRAM_ID
+);
+
+// UserPosition PDA
+const [positionPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('position'), strategyPda.toBuffer(), userPublicKey.toBuffer()],
+  PROGRAM_ID
+);
+
+// SOL vault PDA
+const [vaultSolPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('vault_sol'), strategyPda.toBuffer()],
+  PROGRAM_ID
+);
+```
+
+## Frontend integration
+
+The frontend interacts with the program through `@coral-xyz/anchor`. The `KagemushaService` in `src/services/kagemusha.ts` constructs an `AnchorProvider` from a wallet adapter connection and exposes typed methods for each instruction.
+
+```typescript
+import { Program, AnchorProvider } from '@coral-xyz/anchor';
+import { Connection, PublicKey } from '@solana/web3.js';
+
+const PROGRAM_ID = new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd');
+
+function getProgram(connection: Connection, wallet: any) {
+  const provider = new AnchorProvider(connection, wallet, {
+    preflightCommitment: 'confirmed',
+  });
+  return new Program(IDL, PROGRAM_ID, provider);
+}
+```
+
+The IDL is bundled at `src/idl/kagemusha.json`. It is loaded at runtime — no code generation step is required.
+
+### Fetching strategies
+
+```typescript
+// Fetch all strategies owned by a wallet
+const strategies = await program.account.strategy.all([
+  {
+    memcmp: {
+      offset: 8, // skip discriminator
+      bytes: ownerPublicKey.toBase58(),
+    },
+  },
+]);
+
+// Fetch a single strategy by PDA
+const account = await program.account.strategy.fetch(strategyPda);
+```
+
+## Security model
+
+<CardGroup cols={2}>
+  <Card title="Owner-only operations" icon="lock">
+    `tactical_rebalance`, `withdraw`, and `withdraw_sol` all carry a `has_one = owner` constraint. Any transaction signed by a different key is rejected with `Unauthorized` (error 6003).
+  </Card>
+  <Card title="Jupiter program verification" icon="shield-check">
+    The `Rebalance` instruction validates the Jupiter program address at `JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4` via an `address =` constraint, preventing arbitrary CPI redirection.
+  </Card>
+  <Card title="Slippage protection" icon="chart-line">
+    `tactical_rebalance` accepts a `minimum_amount_out` parameter. The Jupiter swap will revert if the output falls below this threshold, protecting against sandwich attacks.
+  </Card>
+  <Card title="Input validation" icon="circle-check">
+    Every instruction validates its inputs before mutating state: weights must sum to 10,000 bps, names are capped at 32 bytes, strategy type must be 0, 1, or 2, and all amounts must be non-zero.
+  </Card>
+</CardGroup>
+
+## Strategy types
+
+<CardGroup cols={3}>
+  <Card title="0 — Sniper" icon="crosshairs">
+    High-concentration, aggressive allocation. Suitable for high-conviction single-token bets.
+  </Card>
+  <Card title="1 — Fortress" icon="shield">
+    Conservative, defensive allocation. Suitable for capital preservation with broad diversification.
+  </Card>
+  <Card title="2 — Wave" icon="wave-square">
+    Balanced allocation. Tracks momentum across a moderate number of tokens.
+  </Card>
+</CardGroup>
+
+<Note>
+  Token weights are expressed in basis points. A weight of `5000` means 50% allocation. All weights in a strategy must sum to exactly `10000`.
+</Note>
+
+## Protocol fee
+
+Every `tactical_rebalance` call deducts a 0.5% protocol fee (`PROTOCOL_FEE_BPS = 50`) from the input amount before the Jupiter swap executes. The fee is transferred to a fixed protocol treasury token account. The accumulated fee total is tracked in `StrategyVault.fees_collected`.
+
+```
+fee = max(1, floor(amount_in × 50 / 10000))
+swap_amount = amount_in − fee
+```
+
+## Error codes
+
+| Code | Name | Message |
+|------|------|---------|
+| 6000 | `InvalidStrategyType` | Invalid strategy type. Must be 0 (Sniper), 1 (Fortress), or 2 (Wave). |
+| 6001 | `InvalidWeightSum` | Weights must sum to 10000 basis points (100%). |
+| 6002 | `NameTooLong` | Strategy name too long. Maximum 32 characters. |
+| 6003 | `Unauthorized` | Unauthorized. Only the owner can perform this action. |
+| 6004 | `StrategyInactive` | Strategy is not active. |
+| 6005 | `InsufficientFunds` | Insufficient funds for rebalance. |
+| 6006 | `SlippageExceeded` | Slippage tolerance exceeded. |
+| 6007 | `InvalidJupiterProgram` | Invalid Jupiter program ID provided. |
+| 6008 | `JupiterSwapFailed` | Jupiter swap failed. |
+| 6009 | `InvalidRouteData` | Invalid route data provided. |
+| 6010 | `MathOverflow` | Math overflow detected. |
+| 6011 | `InsufficientLiquidity` | Insufficient liquidity for swap. |
+| 6012 | `InvalidFeeAccount` | Invalid fee account provided. |
+| 6013 | `MintMismatch` | Mint mismatch between accounts. |
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Instructions" icon="terminal" href="/contracts/instructions">
+    Parameter reference and TypeScript client examples for every instruction.
+  </Card>
+  <Card title="Program accounts" icon="database" href="/contracts/program-accounts">
+    Field-level documentation for `StrategyVault` and `UserPosition`.
+  </Card>
+</CardGroup>

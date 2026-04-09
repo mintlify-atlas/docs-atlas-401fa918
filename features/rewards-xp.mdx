@@ -1,0 +1,175 @@
+---
+title: 'Rewards & XP'
+description: 'Earn XP through daily activity, strategy creation, and TVL growth. Climb rank tiers and compete on the global leaderboard.'
+keywords: ['XP', 'rewards', 'rank', 'leaderboard', 'check-in', 'referral', 'VIP', 'points', 'tiers']
+---
+
+The Axis XP system rewards users for on-chain activity. XP accumulates in your profile and determines your rank tier. All XP actions are recorded in the `xp_ledger` table and applied atomically to prevent double-counting.
+
+## Rank tiers
+
+Your rank tier is calculated from your total XP using a single function applied consistently across the API:
+
+| Tier | XP required |
+|------|-------------|
+| Novice | 0 XP |
+| Bronze | 500+ XP |
+| Silver | 1,000+ XP |
+| Gold | 2,000+ XP |
+| Diamond | 5,000+ XP |
+| Legend | 10,000+ XP |
+
+Rank is recomputed every time your XP changes and stored in your user record. It is displayed on your profile and in the leaderboard.
+
+## Earning XP
+
+<CardGroup cols={2}>
+  <Card title="Daily check-in" icon="calendar">
+    **10 XP** per day (15 XP for VIP users). Check in once per calendar day (Japan Standard Time, UTC+9).
+  </Card>
+  <Card title="Deploy a strategy" icon="rocket">
+    **50 XP** awarded immediately when a strategy is successfully deployed on-chain.
+  </Card>
+  <Card title="TVL $10k milestone" icon="trophy">
+    **500 XP** (one-time per strategy) when a strategy's TVL crosses $10,000 for the first time.
+  </Card>
+  <Card title="Referral bonus" icon="users">
+    **10%** of the referred user's holding XP, paid continuously as the referee earns.
+  </Card>
+</CardGroup>
+
+### Daily check-in
+
+Call the check-in endpoint once per JST calendar day to earn XP:
+
+```http
+POST /users/:wallet/checkin
+```
+
+A successful check-in returns the XP earned and your updated totals:
+
+```json
+{
+  "success": true,
+  "earnedPoints": 10,
+  "isVip": false,
+  "user": {
+    "total_xp": 560,
+    "rank_tier": "Bronze",
+    "last_checkin": 1712620800
+  }
+}
+```
+
+If you have already checked in today, the endpoint returns:
+
+```json
+{ "success": false, "message": "Already checked in today" }
+```
+
+<Note>
+  The day boundary for check-in resets at **midnight JST (UTC+9)**, not UTC midnight. If you are in a western timezone, your "today" reset happens earlier than midnight local time.
+</Note>
+
+### Strategy deployment XP
+
+Deploying a strategy via `POST /deploy` automatically awards 50 XP. The XP is recorded in the ledger with action type `STRATEGY_DEPLOY` and applied to your `total_xp` balance in the same request.
+
+### TVL milestone
+
+When an investor's BUY trade causes a strategy's TVL to cross **$10,000**, the strategy creator receives 500 XP. This is a one-time award per strategy, enforced by checking the `xp_ledger` for a prior `TVL_MILESTONE` entry with the same `strategy_id` before inserting.
+
+```
+Action type: TVL_MILESTONE
+Amount: 500 XP
+Trigger: tvl_before < 10000 AND tvl_after >= 10000
+Deduplication: checked against xp_ledger by strategy ID
+```
+
+### Holding rewards
+
+Users earn XP proportional to the TVL of strategies they hold. The distribution runs hourly via a Cloudflare Workers cron trigger:
+
+- **Rate:** 1 XP per $1 of TVL per distribution
+- **Cap:** $5,000 per user per distribution (maximum 5,000 XP per hour)
+- **Referral:** Referrers receive 10% of the referee's holding XP per distribution
+
+## VIP status
+
+VIP status is granted through a whitelist managed in a separate database binding (`whitelist_db`). VIP users earn **1.5× check-in XP** (15 XP instead of 10, rounded down).
+
+VIP status is checked on every check-in and on every profile fetch. It is surfaced as `is_vip: true` in the user object:
+
+```json
+{
+  "username": "alice",
+  "total_xp": 2450,
+  "rank_tier": "Gold",
+  "is_vip": true
+}
+```
+
+<Info>
+  VIP status is whitelist-based and cannot be purchased or earned through in-app activity. It is reserved for early supporters and protocol contributors.
+</Info>
+
+## Invite codes
+
+Every registered user receives a unique invite code in the format `AXIS-XXXX` (where `XXXX` is a random 4-character alphanumeric suffix). Your invite code is shown on your profile page.
+
+When a new user registers using your invite code, they are linked to you as a referee. You then earn **10% of their holding XP** as a referral bonus on an ongoing basis.
+
+```json
+// Registration payload using an invite code
+{
+  "wallet_address": "<wallet>",
+  "invite_code_used": "AXIS-K7PQ"
+}
+```
+
+<Note>
+  Invite codes are optional at registration. Users who register without an invite code are not linked to a referrer and cannot retroactively add one.
+</Note>
+
+## Leaderboard
+
+The global leaderboard ranks the top 50 users. You can sort by three metrics:
+
+```http
+GET /leaderboard?sort=points   # Ranked by total XP (default)
+GET /leaderboard?sort=volume   # Ranked by total invested USD
+GET /leaderboard?sort=created  # Ranked by number of strategies created
+```
+
+The leaderboard response includes each user's wallet address, username, avatar, rank tier, and the value for the selected sort column:
+
+```json
+{
+  "success": true,
+  "leaderboard": [
+    {
+      "pubkey": "7xKX...",
+      "username": "alice",
+      "avatar_url": "https://...",
+      "rank_tier": "Diamond",
+      "value": 6200
+    }
+  ]
+}
+```
+
+<Tip>
+  The leaderboard is cached for **60 seconds** on the client. Refresh the page to see the latest rankings after earning XP.
+</Tip>
+
+## XP ledger
+
+Every XP award is recorded as a row in the `xp_ledger` table before the `users.total_xp` column is updated. This two-step write ensures that XP can be audited and reconciled via the `POST /admin/xp-reconcile` endpoint if the totals ever drift due to database replication lag.
+
+| Action type | XP amount | Trigger |
+|-------------|-----------|---------|
+| (direct update) | 10 (15 for VIP) | `POST /users/:wallet/checkin` — updates `users.total_xp` directly |
+| `STRATEGY_DEPLOY` | 50 | `POST /deploy` |
+| `TVL_MILESTONE` | 500 | TVL crosses $10,000 on a BUY trade |
+| `HOLDING_REWARD` | Up to 5,000/day | Hourly cron proportional to TVL held |
+| `REFERRAL_BONUS` | 10% of referee's holding XP | Paid when referee earns holding XP |

@@ -1,0 +1,194 @@
+---
+title: 'Trading'
+description: 'Deploy strategies and trade AXIS tokens against SOL.'
+---
+
+The Trading API handles strategy deployment and the AXIS token swap mechanism. Deployment verifies a SOL transfer signature, issues AXIS tokens to the deployer, and records the strategy on-chain. The trade endpoint handles BUY (SOL → AXIS) and SELL (AXIS → SOL) operations, with an automatic XP bonus at TVL milestones.
+
+**Base URL:** `https://axis-api.yusukekikuta-05.workers.dev`
+
+**AXIS token mint:** `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT`
+
+---
+
+## POST /deploy
+
+The primary strategy deployment endpoint. After a user sends SOL to the platform wallet, the client submits the resulting transaction signature here. The server:
+
+1. Reads the deposit amount from `metadata.tvl`.
+2. Issues AXIS tokens to `metadata.ownerPubkey` at the rate of **1 SOL = 1,000 AXIS** (9-decimal precision).
+3. Saves the strategy record to the database.
+4. Awards **50 XP** to the deploying wallet.
+
+<Note>
+  Token transfer failure is non-fatal — the strategy is still saved to the database even if the AXIS token distribution transaction fails. Check `transferTxId` in the response to verify token delivery.
+</Note>
+
+<ParamField body="signature" type="string" required>
+  Solana transaction signature of the SOL transfer from the user to the platform wallet. Used to verify the deposit on-chain.
+</ParamField>
+
+<ParamField body="metadata" type="object" required>
+  Strategy metadata. Can also be passed at the top level of the request body for backwards compatibility.
+
+  <Expandable title="metadata properties">
+    <ParamField body="metadata.ownerPubkey" type="string" required>
+      Solana wallet address of the strategy creator. AXIS tokens are sent here.
+    </ParamField>
+    <ParamField body="metadata.name" type="string" required>
+      Strategy name.
+    </ParamField>
+    <ParamField body="metadata.ticker" type="string" required>
+      Short ticker symbol — e.g. `"DEFMAX"`.
+    </ParamField>
+    <ParamField body="metadata.description" type="string">
+      Human-readable strategy description.
+    </ParamField>
+    <ParamField body="metadata.type" type="string">
+      Strategy type — `AGGRESSIVE`, `BALANCED`, `CONSERVATIVE`, or `MANUAL`. Defaults to `MANUAL`.
+    </ParamField>
+    <ParamField body="metadata.tokens" type="TokenAllocation[]" required>
+      Token allocations. Each entry requires `symbol`, `mint`, and `weight`.
+    </ParamField>
+    <ParamField body="metadata.config" type="object">
+      Arbitrary strategy configuration stored as JSON.
+    </ParamField>
+    <ParamField body="metadata.tvl" type="number">
+      Initial deposit amount in SOL. Determines how many AXIS tokens are issued (`tvl × 1000`). Defaults to `0`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategyId" type="string" required>
+  UUID of the newly created strategy record.
+</ResponseField>
+
+<ResponseField name="mintAddress" type="string" required>
+  The AXIS token mint address: `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT`.
+</ResponseField>
+
+<ResponseField name="transferTxId" type="string" required>
+  Solana transaction signature for the AXIS token transfer from the platform wallet to `ownerPubkey`. Empty string if the deposit amount was zero or the transfer failed.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable confirmation — e.g. `"Strategy Deployed! Sent 1000 AXIS tokens."`.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/deploy \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "signature": "5J7Xk2abc...base58signature...Qm9",
+    "metadata": {
+      "ownerPubkey": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+      "name": "DeFi Alpha",
+      "ticker": "DALPHA",
+      "description": "Concentrated DeFi exposure across top protocols",
+      "type": "AGGRESSIVE",
+      "tokens": [
+        { "symbol": "JUP", "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "weight": 40 },
+        { "symbol": "RAY", "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", "weight": 35 },
+        { "symbol": "ORCA", "mint": "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", "weight": 25 }
+      ],
+      "config": { "rebalanceFrequency": "weekly" },
+      "tvl": 1
+    }
+  }'
+```
+
+---
+
+## POST /trade
+
+Executes a BUY or SELL swap between SOL and AXIS tokens. The platform admin wallet acts as the counterparty for all trades.
+
+**BUY** — User sends SOL (verified via `signature`); the platform admin sends AXIS to the user at a rate of **1 SOL = 1 AXIS** (9-decimal precision).
+
+**SELL** — User sends AXIS; the platform admin sends SOL lamports to the user.
+
+When a BUY pushes a strategy's TVL past the **$10,000 milestone** for the first time, the strategy owner is awarded a one-time bonus of **500 XP**.
+
+<Warning>
+  Ensure the user has already broadcast the SOL transfer transaction before calling this endpoint. Pass the resulting signature as `signature` to allow the server to associate the trade with a verifiable on-chain event.
+</Warning>
+
+<ParamField body="userPubkey" type="string" required>
+  Solana wallet address of the trading user. AXIS tokens (BUY) or SOL (SELL) are sent here.
+</ParamField>
+
+<ParamField body="amount" type="number" required>
+  Trade size in SOL.
+</ParamField>
+
+<ParamField body="mode" type="string" required>
+  Trade direction. `"BUY"` to receive AXIS; `"SELL"` to receive SOL.
+</ParamField>
+
+<ParamField body="signature" type="string" required>
+  Solana transaction signature of the user's on-chain transfer, used to associate the trade with a verifiable event.
+</ParamField>
+
+<ParamField body="strategyId" type="string">
+  UUID of the strategy being invested in. When provided, the strategy's TVL is updated by `amount` (positive for BUY, negative for SELL) and the $10k milestone is checked.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="tx" type="string" required>
+  Solana transaction signature for the platform's outgoing transfer (AXIS tokens for BUY, SOL for SELL).
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Human-readable summary — e.g. `"Trade Complete: BUY 1"`.
+</ResponseField>
+
+### TVL milestone bonus
+
+<Tip>
+  The $10,000 TVL milestone bonus is awarded exactly once per strategy. The server checks `xp_ledger` for an existing `TVL_MILESTONE` entry with the matching `strategyId` before awarding to prevent duplicate XP grants.
+</Tip>
+
+| Condition | XP awarded |
+|-----------|-----------|
+| BUY causes strategy TVL to cross $10,000 for the first time | 500 XP to the strategy owner |
+
+<CodeGroup>
+
+```bash BUY
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/trade \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "userPubkey": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "amount": 0.5,
+    "mode": "BUY",
+    "signature": "5J7Xk2abc...base58signature...Qm9",
+    "strategyId": "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+  }'
+```
+
+```bash SELL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/trade \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "userPubkey": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "amount": 0.5,
+    "mode": "SELL",
+    "signature": "4K8Yz1def...base58signature...Rp2"
+  }'
+```
+
+</CodeGroup>

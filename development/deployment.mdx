@@ -1,0 +1,191 @@
+---
+title: 'Deployment'
+description: 'Deploy the Axis Protocol frontend, backend, and smart contracts to production.'
+---
+
+## Overview
+
+<CardGroup cols={3}>
+  <Card title="axis-agent" icon="globe" href="#frontend-axis-agent">
+    Cloudflare Pages — React/Vite SPA deployed via Wrangler.
+  </Card>
+  <Card title="axis-api" icon="server" href="#backend-axis-api">
+    Cloudflare Workers — Hono API deployed via Wrangler.
+  </Card>
+  <Card title="kagemusha-program" icon="file-code" href="#smart-contracts-kagemusha-program">
+    Solana — Anchor program deployed via the Anchor CLI.
+  </Card>
+</CardGroup>
+
+## Frontend (axis-agent)
+
+The frontend is deployed to Cloudflare Pages. The `deploy` script in `axis-agent/package.json` runs a production build and then pushes the output to Pages using Wrangler.
+
+### Build
+
+```bash
+pnpm build
+```
+
+This runs `tsc -b && vite build` inside `axis-agent`. TypeScript errors will abort the build. The compiled output lands in `axis-agent/dist/`.
+
+### Deploy
+
+<Tabs>
+  <Tab title="From axis-agent directory">
+    ```bash
+    pnpm deploy
+    ```
+
+    This runs `pnpm build && wrangler pages deploy dist`, building first and then uploading `dist/` to Cloudflare Pages.
+  </Tab>
+  <Tab title="From workspace root">
+    Build output is copied to the root `dist/` directory:
+
+    ```bash
+    pnpm build
+    cd axis-agent
+    pnpm deploy
+    ```
+  </Tab>
+</Tabs>
+
+### Wrangler configuration
+
+The Pages deployment is configured in `axis-agent/wrangler.jsonc`:
+
+```jsonc axis-agent/wrangler.jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "axis-mvp",
+  "compatibility_date": "2026-02-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "dist"
+  }
+}
+```
+
+The `nodejs_compat` flag is required because the Solana and Anchor libraries depend on Node.js built-ins (such as `Buffer`) that are polyfilled at build time and expected at runtime.
+
+### Preview before deploying
+
+```bash
+cd axis-agent
+pnpm preview
+```
+
+This serves the production build locally so you can verify output before pushing to Pages.
+
+<Tip>
+  Set `VITE_API_URL` to the production API URL before running `pnpm deploy` if you have not already configured it as a Pages environment variable in the Cloudflare dashboard.
+</Tip>
+
+---
+
+## Backend (axis-api)
+
+The backend deploys as a Cloudflare Worker. The Worker entry point is `axis-api/src/app.ts`.
+
+### Deploy
+
+```bash
+cd axis-api
+pnpm deploy
+```
+
+This runs `wrangler deploy --minify`, which bundles the Worker with minification and uploads it to Cloudflare.
+
+Alternatively, from the monorepo root:
+
+```bash
+pnpm deploy:api
+```
+
+### Production URL
+
+```
+https://axis-api.yusukekikuta-05.workers.dev
+```
+
+### Cron triggers
+
+The Worker is configured with two scheduled cron jobs in `wrangler.jsonc`:
+
+| Schedule | Description |
+|---|---|
+| `*/5 * * * *` | Runs every 5 minutes |
+| `0 * * * *` | Runs at the top of every hour |
+
+These are automatically registered when you deploy. Cloudflare invokes the Worker's scheduled handler on the defined schedule.
+
+<Warning>
+  Ensure all secrets (`HELIUS_RPC_URL`, `SERVER_PRIVATE_KEY`, `OPENAI_API_KEY`) are set via `wrangler secret put` before deploying, or the Worker will fail at runtime when it tries to access them. See [Environment variables](/development/environment-variables) for the full list.
+</Warning>
+
+---
+
+## Smart contracts (kagemusha-program)
+
+The Anchor program lives in `kagemusha-program/`. Deploying it requires the Anchor CLI, Solana CLI, and a funded wallet keypair.
+
+### Configuration
+
+The Anchor workspace is configured in `kagemusha-program/Anchor.toml`:
+
+```toml kagemusha-program/Anchor.toml
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
+
+[programs.devnet]
+kagemusha = "2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd"
+
+[programs.mainnet]
+kagemusha = "2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd"
+```
+
+The program ID `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd` is consistent across localnet, devnet, and mainnet.
+
+### Build and deploy
+
+<Steps>
+  <Step title="Build the program">
+    Run inside `kagemusha-program/`:
+
+    ```bash
+    anchor build
+    ```
+
+    This compiles the Rust program and generates the IDL at `target/idl/kagemusha.json`.
+  </Step>
+  <Step title="Configure your cluster and wallet">
+    Verify your Solana CLI is pointing at the intended cluster and your wallet has enough SOL for rent and deployment fees:
+
+    ```bash
+    solana config set --url devnet
+    solana balance
+    ```
+  </Step>
+  <Step title="Deploy the program">
+    ```bash
+    anchor deploy
+    ```
+
+    Anchor uses the cluster and wallet from `Anchor.toml`. On first deploy, the program account is created; subsequent deploys upgrade the existing account.
+  </Step>
+</Steps>
+
+<Note>
+  Deploying to mainnet requires changing `cluster` in `Anchor.toml` to `mainnet` and using a mainnet-funded keypair. Verify the program ID matches before deploying to avoid creating a new account.
+</Note>
+
+---
+
+## Production URLs
+
+| Service | URL |
+|---|---|
+| Frontend | Your Cloudflare Pages deployment URL (visible in the Cloudflare dashboard after first deploy) |
+| API | `https://axis-api.yusukekikuta-05.workers.dev` |
+| Solana program (devnet) | `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd` |

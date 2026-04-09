@@ -1,97 +1,65 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Axis Protocol"
+description: "The first on-chain index fund protocol on Solana. Create, deploy, and invest in tokenized strategies backed by real assets."
 ---
 
-## Setting up
+Axis Protocol lets you build and deploy on-chain index funds (ETFs) on Solana in minutes. Use the AI-powered strategy builder to compose weighted token baskets, deploy them to the blockchain with a single click, and earn rewards as your strategies attract investors.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Connect your wallet and deploy your first strategy in under 5 minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Strategy Builder" icon="chart-line" href="/features/strategy-builder">
+    Use AI to generate and customize token allocation strategies.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Discover & Invest" icon="magnifying-glass" href="/features/discover-invest">
+    Browse top-performing strategies and invest with one click.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Integrate Axis Protocol into your own applications.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How it works
 
-Everything you need to create world-class documentation.
+<Steps>
+  <Step title="Connect your Solana wallet">
+    Visit the Axis dashboard and connect any Solana-compatible wallet (Phantom, Backpack, etc.). New users are registered automatically on first connection.
+  </Step>
+  <Step title="Build a strategy">
+    Use the Strategy Builder to select SPL tokens, set percentage weights, and give your strategy a name and ticker. The AI assistant can suggest allocations based on your investment directive.
+  </Step>
+  <Step title="Deploy on-chain">
+    With one click, your strategy is deployed to the Solana blockchain via the Kagemusha smart contract program. You receive AXIS tokens representing your position.
+  </Step>
+  <Step title="Earn rewards">
+    Earn XP for every action — deploying strategies, daily check-ins, attracting investors, and hitting TVL milestones. Climb the leaderboard from Novice to Legend.
+  </Step>
+</Steps>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Key features
 
-## Need inspiration?
+<CardGroup cols={3}>
+  <Card title="AI Strategy Generation" icon="brain">
+    Describe your investment thesis and let the AI compose an optimized token basket for you.
+  </Card>
+  <Card title="On-chain ETFs" icon="link">
+    Strategies live on Solana as smart contract vaults, giving investors transparent, auditable positions.
+  </Card>
+  <Card title="Jupiter Integration" icon="arrows-rotate">
+    Token prices and swaps are powered by Jupiter, Solana's leading DEX aggregator.
+  </Card>
+  <Card title="XP & Leaderboards" icon="trophy">
+    A gamified rewards system that recognizes top curators and investors on a global leaderboard.
+  </Card>
+  <Card title="Prediction Markets" icon="chart-line">
+    Include prediction market tokens (via dFlow) alongside standard SPL tokens in your strategy.
+  </Card>
+  <Card title="Invite System" icon="user-plus">
+    Share your unique invite code to onboard friends and earn referral XP bonuses.
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  Axis Protocol is currently running on **Solana Devnet**. All transactions use devnet SOL and are for testing purposes.
+</Note>

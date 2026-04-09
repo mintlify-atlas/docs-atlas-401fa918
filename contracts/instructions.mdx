@@ -1,0 +1,501 @@
+---
+title: 'Instructions'
+description: 'Parameter reference and TypeScript client examples for every Kagemusha program instruction.'
+keywords: ['kagemusha', 'instructions', 'anchor', 'solana', 'deposit', 'withdraw', 'rebalance']
+---
+
+The Kagemusha program exposes six instructions. Each instruction is validated on-chain by the Anchor framework using the account constraints and guards defined in the corresponding `#[derive(Accounts)]` struct.
+
+<Info>
+  All amounts for SPL token instructions are expressed in the token's raw base units (e.g., 1 USDC = `1_000_000`). All amounts for SOL instructions are in lamports (1 SOL = `1_000_000_000`).
+</Info>
+
+---
+
+## initialize_strategy
+
+Creates a new strategy vault PDA. The vault is owned by the signer and is immediately active after creation.
+
+**Discriminator:** `[208, 119, 144, 145, 178, 57, 105, 252]`
+
+**Signer:** `owner` (pays rent for the new account)
+
+### Parameters
+
+<ParamField path="name" type="string" required>
+  Human-readable strategy name. Maximum 32 characters. Used as a PDA seed — changing the name would produce a different vault address.
+</ParamField>
+
+<ParamField path="strategy_type" type="u8" required>
+  Strategy profile. Must be one of:
+  - `0` — Sniper (aggressive)
+  - `1` — Fortress (conservative)
+  - `2` — Wave (balanced)
+</ParamField>
+
+<ParamField path="target_weights" type="u16[]" required>
+  Token allocation weights in basis points. The vector may contain up to 10 elements. All values must sum to exactly `10000`.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | New `StrategyVault` PDA — `["strategy", owner, name]` |
+| `owner` | yes | yes | Strategy creator and fee payer |
+| `system_program` | no | no | Required for account initialization |
+
+### Constraints
+
+- `name.len() <= 32` → `NameTooLong` (6002)
+- `strategy_type <= 2` → `InvalidStrategyType` (6000)
+- `sum(target_weights) == 10000` → `InvalidWeightSum` (6001)
+
+### Rust handler
+
+```rust
+pub fn initialize_strategy(
+    ctx: Context<InitializeStrategy>,
+    name: String,
+    strategy_type: u8,
+    target_weights: Vec<u16>,
+) -> Result<()> {
+    initialize::handler(ctx, name, strategy_type, target_weights)
+}
+```
+
+### TypeScript client
+
+```typescript
+import { PublicKey, SystemProgram } from '@solana/web3.js';
+import { Buffer } from 'buffer';
+
+const PROGRAM_ID = new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd');
+
+const [strategyPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('strategy'), wallet.publicKey.toBuffer(), Buffer.from(params.name)],
+  PROGRAM_ID
+);
+
+// Build weights array padded to 10 elements (basis points, must sum to 10000)
+const targetWeights = new Array(10).fill(0);
+params.tokens.forEach((t, i) => {
+  if (i < 10) targetWeights[i] = Math.floor(t.weight * 100);
+});
+
+const tx = await program.methods
+  .initializeStrategy(params.name, params.strategyType, targetWeights)
+  .accounts({
+    strategy: strategyPda,
+    owner: wallet.publicKey,
+    systemProgram: SystemProgram.programId,
+  })
+  .transaction();
+
+const signedTx = await wallet.signTransaction(tx);
+const signature = await connection.sendRawTransaction(signedTx.serialize());
+await connection.confirmTransaction(signature, 'confirmed');
+```
+
+---
+
+## deposit
+
+Deposits SPL tokens from the user's token account into the vault's token account. Creates a `UserPosition` PDA on first deposit; updates it on subsequent deposits.
+
+**Discriminator:** `[242, 35, 198, 137, 82, 225, 242, 182]`
+
+**Signer:** `user`, `owner`
+
+### Parameters
+
+<ParamField path="amount" type="u64" required>
+  Number of tokens to deposit, in base units. Must be greater than `0`.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | Target `StrategyVault` — must have `owner == owner` |
+| `position` | yes | no | `UserPosition` PDA — `["position", strategy, user]` — created if needed |
+| `user` | yes | yes | Depositor; pays rent if position is created |
+| `owner` | no | yes | Strategy owner; required by `has_one` constraint |
+| `user_token_account` | yes | no | Source SPL token account belonging to `user` |
+| `vault_token_account` | yes | no | Destination SPL token account owned by the vault |
+| `token_program` | no | no | SPL Token program |
+| `system_program` | no | no | Required for position initialization |
+
+### Constraints
+
+- `strategy.is_active == true` → `StrategyInactive` (6004)
+- `amount > 0` → `InsufficientFunds` (6005)
+- `strategy.owner == owner` → `Unauthorized` (6003)
+
+### What it does
+
+1. Transfers `amount` tokens from `user_token_account` to `vault_token_account` via SPL Token CPI.
+2. Creates or updates `UserPosition`: adds `amount` to `lp_shares` and `entry_value`, records current timestamp in `deposit_time`.
+3. Increments `strategy.tvl` by `amount`.
+
+### Rust handler
+
+```rust
+pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+    deposit::handler(ctx, amount)
+}
+```
+
+---
+
+## deposit_sol
+
+Deposits native SOL into the strategy's SOL vault PDA. This instruction does not require SPL token accounts.
+
+**Signer:** `user`
+
+### Parameters
+
+<ParamField path="amount" type="u64" required>
+  Amount of SOL to deposit, in lamports. Must be greater than `0`.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | Target `StrategyVault` |
+| `position` | yes | no | `UserPosition` PDA — `["position", strategy, user]` — created if needed |
+| `user` | yes | yes | Depositor; pays rent if position is created |
+| `vault_sol` | yes | no | SOL custody PDA — `["vault_sol", strategy]` |
+| `system_program` | no | no | Required for SOL transfer and account init |
+
+### Constraints
+
+- `strategy.is_active == true` → `StrategyInactive` (6004)
+- `amount > 0` → `InsufficientFunds` (6005)
+
+### What it does
+
+1. Transfers `amount` lamports from `user` to `vault_sol` via System Program CPI.
+2. Creates or updates `UserPosition`: adds `amount` to `lp_shares` and `entry_value`, records current timestamp.
+3. Increments `strategy.tvl` by `amount`.
+
+### Rust handler
+
+```rust
+pub fn deposit_sol(ctx: Context<DepositSol>, amount: u64) -> Result<()> {
+    deposit_sol::handler(ctx, amount)
+}
+```
+
+### TypeScript client
+
+```typescript
+import { PublicKey, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { BN } from '@coral-xyz/anchor';
+import { Buffer } from 'buffer';
+
+const amountLamports = new BN(amountSol * LAMPORTS_PER_SOL);
+
+const [positionPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('position'), strategyPubkey.toBuffer(), wallet.publicKey.toBuffer()],
+  PROGRAM_ID
+);
+const [vaultSolPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('vault_sol'), strategyPubkey.toBuffer()],
+  PROGRAM_ID
+);
+
+const tx = await program.methods
+  .depositSol(amountLamports)
+  .accounts({
+    strategy: strategyPubkey,
+    position: positionPda,
+    user: wallet.publicKey,
+    vaultSol: vaultSolPda,
+    systemProgram: SystemProgram.programId,
+  })
+  .transaction();
+
+const signedTx = await wallet.signTransaction(tx);
+const signature = await connection.sendRawTransaction(signedTx.serialize());
+await connection.confirmTransaction(signature, 'confirmed');
+```
+
+---
+
+## withdraw
+
+Withdraws SPL tokens from the vault back to the user. Closes the `UserPosition` account and returns its rent to the owner.
+
+**Signer:** `owner` (position owner)
+
+### Parameters
+
+<ParamField path="amount" type="u64" required>
+  Number of tokens to withdraw, in base units. Must be greater than `0` and at most equal to `position.lp_shares`.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | Source `StrategyVault` — must have `owner == owner` |
+| `position` | yes | no | `UserPosition` PDA — closed after withdrawal, rent returned to `owner` |
+| `owner` | no | yes | Position owner |
+| `vault_token_account` | yes | no | Source SPL token account; must match `strategy_mint` and hold at least `position.lp_shares` tokens |
+| `user_token_account` | yes | no | Destination SPL token account |
+| `strategy_mint` | no | no | Mint for the vault token |
+| `token_program` | no | no | SPL Token program |
+
+### Constraints
+
+- `strategy.is_active == true` → `StrategyInactive` (6004)
+- `amount > 0` → `InsufficientFunds` (6005)
+- `amount <= position.lp_shares` → `InsufficientFunds` (6005)
+- `position.user == owner` → `Unauthorized` (6003)
+- `vault_token_account.mint == strategy_mint` → `MintMismatch` (6013)
+- `vault_token_account.amount >= position.lp_shares` → `InsufficientFunds` (6005)
+
+### What it does
+
+1. Signs the transfer CPI using the `StrategyVault` PDA as authority (seeds: `["strategy", owner, name, bump]`).
+2. Transfers `amount` tokens from `vault_token_account` to `user_token_account`.
+3. Decrements `strategy.tvl` by `amount`.
+4. Closes the `UserPosition` account, returning rent to `owner`.
+
+### Rust handler
+
+```rust
+pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+    withdraw::handler(ctx, amount)
+}
+```
+
+<Warning>
+  The `withdraw` instruction closes the `UserPosition` account. If the user wants to deposit again after a full withdrawal, a new position will be created on the next `deposit` call.
+</Warning>
+
+---
+
+## withdraw_sol
+
+Withdraws native SOL from the strategy's SOL vault PDA back to the user.
+
+**Signer:** `user`
+
+### Parameters
+
+<ParamField path="amount" type="u64" required>
+  Amount of SOL to withdraw, in lamports. Must be greater than `0` and at most equal to `position.lp_shares`.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | Source `StrategyVault` |
+| `position` | yes | no | `UserPosition` PDA — `["position", strategy, user]` |
+| `user` | yes | yes | Position owner; receives the SOL |
+| `vault_sol` | yes | no | SOL custody PDA — `["vault_sol", strategy]` |
+| `system_program` | no | no | Required for SOL transfer |
+
+### Constraints
+
+- `strategy.is_active == true` → `StrategyInactive` (6004)
+- `amount > 0` → `InsufficientFunds` (6005)
+- `amount <= position.lp_shares` → `InsufficientFunds` (6005)
+- `position.user == user` → `Unauthorized` (6003)
+
+### What it does
+
+1. Signs a System Program transfer CPI using the `vault_sol` PDA (seeds: `["vault_sol", strategy, bump]`).
+2. Transfers `amount` lamports from `vault_sol` to `user`.
+3. Decrements `position.lp_shares` by `amount`.
+4. Decrements `strategy.tvl` by `amount`.
+
+### Rust handler
+
+```rust
+pub fn withdraw_sol(ctx: Context<WithdrawSol>, amount: u64) -> Result<()> {
+    withdraw_sol::handler(ctx, amount)
+}
+```
+
+### TypeScript client
+
+```typescript
+import { PublicKey, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { BN } from '@coral-xyz/anchor';
+import { Buffer } from 'buffer';
+
+const amountLamports = new BN(amountShares * LAMPORTS_PER_SOL);
+
+const [positionPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('position'), strategyPubkey.toBuffer(), wallet.publicKey.toBuffer()],
+  PROGRAM_ID
+);
+const [vaultSolPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('vault_sol'), strategyPubkey.toBuffer()],
+  PROGRAM_ID
+);
+
+const tx = await program.methods
+  .withdrawSol(amountLamports)
+  .accounts({
+    strategy: strategyPubkey,
+    position: positionPda,
+    user: wallet.publicKey,
+    vaultSol: vaultSolPda,
+    systemProgram: SystemProgram.programId,
+  })
+  .transaction();
+
+tx.feePayer = wallet.publicKey;
+tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
+
+const signedTx = await wallet.signTransaction(tx);
+const signature = await connection.sendRawTransaction(signedTx.serialize());
+await connection.confirmTransaction(signature, 'confirmed');
+```
+
+---
+
+## tactical_rebalance
+
+Executes a Jupiter V6 swap to rebalance the vault's token composition. Deducts a 0.5% protocol fee from the input amount before routing the swap. Only callable by the strategy owner.
+
+**Discriminator:** `[111, 219, 97, 115, 139, 154, 231, 202]`
+
+**Signer:** `owner` — authorization is enforced via `has_one = owner`
+
+### Parameters
+
+<ParamField path="amount_in" type="u64" required>
+  Gross input amount in base units, including the protocol fee. Must be greater than `0` and no larger than `vault_token_in.amount`.
+</ParamField>
+
+<ParamField path="minimum_amount_out" type="u64" required>
+  Minimum acceptable output from the Jupiter swap. The transaction reverts if the swap output falls below this value. Set using Jupiter's quote API to reflect the desired slippage tolerance.
+</ParamField>
+
+<ParamField path="route_data" type="bytes" required>
+  Serialized Jupiter route instruction data. Maximum 1200 bytes. Obtained from the Jupiter Quote API response and passed through without modification.
+</ParamField>
+
+### Accounts
+
+| Account | Writable | Signer | Description |
+|---------|----------|--------|-------------|
+| `strategy` | yes | no | `StrategyVault` — must have `owner == owner` |
+| `owner` | no | yes | Strategy owner |
+| `jupiter_program` | no | no | Must be `JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4` |
+| `jupiter_event_authority` | no | no | Must be `D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf` |
+| `vault_token_in` | yes | no | Input token account; must match `mint_in` |
+| `vault_token_out` | yes | no | Output token account; must match `mint_out` |
+| `protocol_fee_account` | yes | no | Protocol treasury token account |
+| `user_token_account` | yes | no | Additional account forwarded to Jupiter |
+| `token_program` | no | no | SPL Token program |
+| `mint_in` | no | no | Mint of the input token |
+| `mint_out` | no | no | Mint of the output token |
+
+### Constraints
+
+- `strategy.is_active == true` → `StrategyInactive` (6004)
+- `amount_in > 0` → `InsufficientFunds` (6005)
+- `minimum_amount_out > 0` → `InsufficientFunds` (6005)
+- `vault_token_in.amount >= amount_in` → `InsufficientFunds` (6005)
+- `route_data.len() in 1..=1200` → `InvalidRouteData` (6009)
+- `amount_in > fee` → `InsufficientFunds` (6005)
+- `jupiter_program.key() == JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4` → `InvalidJupiterProgram` (6007)
+
+### Fee calculation
+
+```
+fee = max(1, floor(amount_in × 50 / 10000))   // 0.5% of amount_in
+swap_amount = amount_in − fee
+```
+
+The fee is transferred from `vault_token_in` to `protocol_fee_account` before the Jupiter CPI. The `strategy.fees_collected` field is incremented by `fee`. The `strategy.last_rebalance` timestamp is updated to the current slot time.
+
+### What it does
+
+<Steps>
+  <Step title="Validate inputs">
+    Checks the strategy is active, amounts are non-zero, vault has sufficient balance, and route data is within bounds.
+  </Step>
+  <Step title="Calculate and collect fee">
+    Computes the 0.5% protocol fee, transfers it from `vault_token_in` to `protocol_fee_account` using the strategy PDA as signer authority.
+  </Step>
+  <Step title="Execute Jupiter swap">
+    Calls the Jupiter V6 program via `invoke_signed` with the provided `route_data` as instruction data. The strategy PDA signs the CPI.
+  </Step>
+  <Step title="Update state">
+    Increments `strategy.fees_collected` and records the current timestamp in `strategy.last_rebalance`.
+  </Step>
+</Steps>
+
+### Rust handler
+
+```rust
+pub fn tactical_rebalance(
+    ctx: Context<Rebalance>,
+    amount_in: u64,
+    minimum_amount_out: u64,
+    route_data: Vec<u8>,
+) -> Result<()> {
+    rebalance::handler(ctx, amount_in, minimum_amount_out, route_data)
+}
+```
+
+### Jupiter constants
+
+```rust
+pub const PROTOCOL_FEE_BPS: u64 = 50;
+
+pub const JUPITER_PROGRAM_ID: Pubkey =
+    pubkey!("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+
+pub const JUPITER_EVENT_AUTHORITY: Pubkey =
+    pubkey!("D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf");
+
+pub const JUPITER_ROUTE_DISCRIMINATOR: [u8; 8] =
+    [229, 23, 203, 151, 122, 227, 173, 42];
+
+pub const JUPITER_SHARED_ACCOUNTS_ROUTE_DISCRIMINATOR: [u8; 8] =
+    [193, 32, 155, 51, 65, 214, 156, 129];
+```
+
+<Tip>
+  Obtain `route_data` and `minimum_amount_out` by calling the Jupiter Quote API before submitting the transaction. Pass the quote's `routePlan` serialized to bytes as `route_data`, and use `otherAmountThreshold` as `minimum_amount_out`.
+</Tip>
+
+<Warning>
+  `tactical_rebalance` is restricted to the strategy owner. Any attempt to call it with a different signer is rejected on-chain with error 6003 (`Unauthorized`).
+</Warning>
+
+---
+
+## Building transactions
+
+The frontend uses a fee-payer delegation pattern: the transaction is first serialized and sent to the Axis backend (`api.signAsFeePayer`) so the operator wallet can co-sign as fee payer, sparing the user the transaction fee. If the backend call fails, the user falls back to paying fees themselves.
+
+```typescript
+// Serialize the unsigned transaction
+const serialized = tx.serialize({
+  requireAllSignatures: false,
+  verifySignatures: false,
+});
+
+// Ask the backend to sign as fee payer
+const { transaction: feePayerSignedBase64 } = await api.signAsFeePayer(
+  Buffer.from(serialized).toString('base64')
+);
+
+// Reconstruct and have the user sign
+const txToSign = Transaction.from(Buffer.from(feePayerSignedBase64, 'base64'));
+const signedTx = await wallet.signTransaction(txToSign);
+const signature = await connection.sendRawTransaction(signedTx.serialize());
+await connection.confirmTransaction(signature, 'confirmed');
+```

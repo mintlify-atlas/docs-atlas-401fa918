@@ -1,80 +1,207 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Connect your Solana wallet and deploy your first on-chain index fund strategy in under 5 minutes."
 ---
 
-## Get started in three steps
-
-Get your documentation site running locally and make your first customization.
-
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+This guide walks you through every step from zero to a live strategy on Solana Devnet.
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  Axis Protocol runs on **Solana Devnet**. You need devnet SOL, not real SOL. Step 4 covers how to get it for free.
 </Note>
+
+## Prerequisites
+
+Before you start, make sure you have:
+
+- A Solana wallet browser extension — [Phantom](https://phantom.app) or [Backpack](https://backpack.app) are recommended.
+- Your wallet switched to **Devnet** network (see your wallet settings).
+
+<Tip>
+  In Phantom: open **Settings → Developer Settings → Testnet Mode** and enable it, then switch the network to **Devnet**.
+</Tip>
+
+---
+
+## Steps
+
+<Steps>
+  <Step title="Open the Axis dashboard">
+    Navigate to the Axis dashboard in your browser. In development, it runs at `http://localhost:5173`.
+
+    You'll land on the **CREATE** view — the strategy creation wizard — by default.
+
+    <Tip>
+      If you see a tutorial overlay on first visit, you can step through it for a guided introduction or dismiss it to proceed manually.
+    </Tip>
+  </Step>
+
+  <Step title="Connect your wallet">
+    Click the wallet button in the floating navigation bar at the bottom of the screen.
+
+    The wallet modal will appear. Select your wallet (Phantom, Backpack, or any other installed Solana wallet adapter).
+
+    Approve the connection in your wallet extension. No signature is required at this stage — connecting only shares your public key.
+
+    <Info>
+      Axis Protocol does not use traditional email/password login. Your Solana wallet public key is your identity. There are no passwords to manage.
+    </Info>
+  </Step>
+
+  <Step title="Register your account">
+    Account registration happens automatically on your first wallet connection. The frontend calls the `/user` endpoint with your wallet's public key:
+
+    ```http
+    GET https://axis-api.yusukekikuta-05.workers.dev/user?wallet=<YOUR_PUBKEY>
+    ```
+
+    If no user record exists, one is created. The response includes:
+
+    - `username` — derived from your wallet address initially
+    - `total_xp` — starts at `0`
+    - `rank_tier` — starts at `"Novice"`
+    - `is_registered` — `true` once the record exists
+
+    You can update your username, bio, and profile picture later from the **PROFILE** view.
+  </Step>
+
+  <Step title="Get devnet SOL from the faucet">
+    You need devnet SOL to pay for transaction fees and to deposit into strategies.
+
+    The Axis backend includes a built-in faucet endpoint. Send a `POST` request with your wallet address:
+
+    ```http
+    POST https://axis-api.yusukekikuta-05.workers.dev/claim
+    Content-Type: application/json
+
+    {
+      "wallet_address": "<YOUR_PUBKEY>"
+    }
+    ```
+
+    On success the API returns:
+
+    ```json
+    {
+      "success": true
+    }
+    ```
+
+    The faucet button is also accessible inside the dashboard UI — look for the **Claim Devnet SOL** option in your profile or during the deployment step.
+
+    <Warning>
+      The faucet has rate limits. If you receive an error, wait a few minutes before trying again.
+    </Warning>
+
+    Alternatively, use the official Solana faucet at `https://faucet.solana.com` and paste your devnet wallet address.
+  </Step>
+
+  <Step title="Build your first strategy">
+    From the **CREATE** view, scroll down past the hero section to reach the **Token Builder**.
+
+    **Step 1 — Select tokens:**
+
+    - Use the search bar to find tokens by symbol (e.g., `SOL`, `JUP`, `BONK`) or by mint address.
+    - Tokens are sourced from the Jupiter token list. New tokens not yet listed on Jupiter are resolved via DexScreener automatically.
+    - Click a token to add it to your portfolio. Adjust the percentage weight using the slider or input field.
+    - Weights must sum to 100% before you can proceed. The current total is shown in the top-right corner of the builder section.
+
+    **Supported token sources:**
+
+    | Source | Description |
+    |--------|-------------|
+    | Jupiter | Verified SPL tokens with full price data |
+    | DexScreener | Unverified tokens, meme coins, new launches |
+    | dFlow | Prediction market tokens (YES/NO sides) |
+
+    <Tip>
+      Add at least 2 tokens to create a meaningful index strategy. You can include up to 10 tokens per strategy (the on-chain `target_weights` array has 10 slots).
+    </Tip>
+  </Step>
+
+  <Step title="Name your strategy">
+    Scroll down to the **Identity** section. Fill in three fields:
+
+    - **Ticker** — a 1–5 character symbol, uppercase (e.g., `MEME`, `DEFI`, `BULL`). Click the refresh icon to generate a random ticker.
+    - **Name** — a human-readable name up to 30 characters (e.g., `My Alpha Fund`).
+    - **Description** — your investment thesis. This is stored off-chain and displayed in the DISCOVER view.
+
+    The **Fee** (0.5%) and **Assets** count are displayed as a preview.
+
+    Once the ticker and name are filled in, click **Review ETF** to proceed to the deployment review.
+
+    <Info>
+      The ticker becomes part of the on-chain strategy name. The Kagemusha program derives the strategy PDA from `["strategy", owner_pubkey, name]`, so each name must be unique per wallet.
+    </Info>
+  </Step>
+
+  <Step title="Deploy your strategy on-chain">
+    The **Review & Deploy** section shows a full preview of your strategy before committing to the blockchain.
+
+    Review:
+    - Token composition and weights
+    - Strategy name and ticker
+    - Description
+    - Estimated TVL and fee
+
+    When you're ready, click **Deploy**. The following sequence happens automatically:
+
+    1. The frontend calls `POST https://axis-api.yusukekikuta-05.workers.dev/prepare-deployment` to prepare the transaction.
+    2. The `KagemushaService.initializeStrategy` function builds an `initializeStrategy` transaction targeting the Kagemusha program at `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd`.
+    3. The transaction is serialized and sent to `POST /fee-payer/sign` so the backend co-signs as fee payer — this means the gas cost is covered for you.
+    4. Your wallet signs the transaction. Approve the signature in your wallet extension.
+    5. The transaction is submitted to Solana Devnet and confirmed.
+    6. The frontend calls `POST https://axis-api.yusukekikuta-05.workers.dev/strategies` to register the strategy in the off-chain database.
+    7. Optionally, `POST /deploy` is called with the transaction signature and strategy metadata to trigger any token minting.
+
+    On success, you're redirected to the **DISCOVER** view where your new strategy appears.
+
+    <Warning>
+      If your wallet doesn't have enough devnet SOL to sign the transaction, deployment will fail. Return to step 4 to claim more from the faucet.
+    </Warning>
+  </Step>
+
+  <Step title="Check your profile and XP">
+    Tap **PROFILE** in the floating navigation bar.
+
+    Your profile shows:
+
+    - **Deployed strategies** — the strategy you just created, with its on-chain address and TVL.
+    - **Invested positions** — any strategies you've deposited SOL into.
+    - **Total XP** — earned for deploying your strategy.
+    - **Rank tier** — starts at Novice and increases as you accumulate XP.
+    - **Referral code** — share this link to earn bonus XP when friends join.
+
+    To earn more XP:
+
+    | Action | XP earned |
+    |--------|-----------|
+    | Deploy a strategy | 50 XP |
+    | Daily check-in | 10 XP (15 XP for VIP) |
+    | TVL $10k milestone | 500 XP (one-time per strategy) |
+    | Hold TVL | 1 XP per $1 TVL/day (capped at $5,000) |
+    | Refer a new user | 10% of referred user's holding XP |
+
+    <Tip>
+      Do a daily check-in every day to build your XP streak. The check-in button is in the PROFILE view.
+    </Tip>
+  </Step>
+</Steps>
+
+---
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Discover strategies" icon="magnifying-glass" href="/features/discover-invest">
+    Browse and invest in strategies created by other users.
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand how the frontend, backend, and smart contracts work together.
+  </Card>
+  <Card title="Smart contracts" icon="file-contract" href="/contracts/overview">
+    Read the Kagemusha program account structure and available instructions.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/overview">
+    Explore the full REST API powering the Axis backend.
+  </Card>
+</CardGroup>

@@ -1,0 +1,418 @@
+---
+title: 'Program accounts'
+description: 'On-chain account structures for the Kagemusha program: StrategyVault and UserPosition.'
+keywords: ['kagemusha', 'accounts', 'StrategyVault', 'UserPosition', 'PDA', 'anchor', 'solana']
+---
+
+The Kagemusha program stores all state in two account types. Both are PDAs — their addresses are deterministically derived from a set of seeds, and the program controls writes to them using PDA signing.
+
+<CardGroup cols={2}>
+  <Card title="StrategyVault" icon="vault" href="#strategyvault">
+    Stores the strategy configuration, TVL, and fee accounting. One per strategy.
+  </Card>
+  <Card title="UserPosition" icon="user" href="#userposition">
+    Tracks an individual user's LP shares and entry value within a vault. One per user per strategy.
+  </Card>
+</CardGroup>
+
+---
+
+## StrategyVault
+
+**Anchor discriminator:** `[159, 204, 238, 219, 38, 201, 136, 177]`
+
+The primary account type. Created by `initialize_strategy` and mutated by `deposit`, `deposit_sol`, `withdraw`, `withdraw_sol`, and `tactical_rebalance`.
+
+### PDA derivation
+
+```rust
+seeds = [b"strategy", owner.key().as_ref(), name.as_bytes()]
+```
+
+```typescript
+const [strategyPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('strategy'), ownerPublicKey.toBuffer(), Buffer.from(strategyName)],
+  new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd')
+);
+```
+
+<Note>
+  The `name` seed is the raw UTF-8 bytes of the strategy name string — not a fixed-length padded buffer. Two strategies with the same name but different owners produce different PDAs because the `owner` public key is also a seed.
+</Note>
+
+### Account size
+
+```rust
+impl StrategyVault {
+    pub const LEN: usize = 8   // Anchor discriminator
+        + 32  // owner
+        + 32  // name
+        + 1   // strategy_type
+        + 20  // target_weights (10 × u16)
+        + 1   // num_tokens
+        + 1   // is_active
+        + 8   // tvl
+        + 8   // fees_collected
+        + 8   // last_rebalance
+        + 1;  // bump
+    // Total: 122 bytes
+}
+```
+
+### Fields
+
+<ResponseField name="owner" type="pubkey" required>
+  The public key of the wallet that created this strategy. All owner-restricted instructions (`tactical_rebalance`, `withdraw`) verify against this field using Anchor's `has_one` constraint.
+</ResponseField>
+
+<ResponseField name="name" type="[u8; 32]" required>
+  The strategy name stored as a fixed-length 32-byte array, zero-padded. Use `name_as_str()` to convert back to a `String` by trimming trailing null bytes.
+
+  ```rust
+  pub fn name_as_str(&self) -> String {
+      let end = self.name.iter().position(|&c| c == 0).unwrap_or(32);
+      String::from_utf8_lossy(&self.name[..end]).to_string()
+  }
+  ```
+
+  In the frontend, trim the null bytes the same way:
+  ```typescript
+  const name = account.name.toString().replace(/\0/g, '');
+  ```
+</ResponseField>
+
+<ResponseField name="strategy_type" type="u8" required>
+  Strategy profile selector.
+
+  | Value | Name | Description |
+  |-------|------|-------------|
+  | `0` | Sniper | Aggressive, high-concentration |
+  | `1` | Fortress | Conservative, defensive |
+  | `2` | Wave | Balanced, momentum-driven |
+
+  The frontend maps these to display labels:
+  ```typescript
+  const label =
+    account.strategyType === 0 ? 'AGGRESSIVE' :
+    account.strategyType === 2 ? 'BALANCED'   :
+    'CONSERVATIVE';
+  ```
+</ResponseField>
+
+<ResponseField name="target_weights" type="[u16; 10]" required>
+  Array of 10 allocation weights in basis points (`10000 = 100%`). Active token slots are filled from index 0; unused slots are `0`. The number of active slots is recorded in `num_tokens`.
+
+  Example — three tokens with equal 33.33% weight rounded to bps:
+  ```
+  [3334, 3333, 3333, 0, 0, 0, 0, 0, 0, 0]
+  // sum = 10000
+  ```
+</ResponseField>
+
+<ResponseField name="num_tokens" type="u8" required>
+  Count of active token allocations. Set at initialization from `target_weights.len()`. Maximum value is `10`.
+</ResponseField>
+
+<ResponseField name="is_active" type="bool" required>
+  Whether the strategy accepts operations. Set to `true` at initialization. All deposit, withdraw, and rebalance instructions gate on this flag:
+  ```rust
+  require!(strategy.is_active, KagemushaError::StrategyInactive);
+  ```
+</ResponseField>
+
+<ResponseField name="tvl" type="u64" required>
+  Cumulative total value locked, in lamports (for SOL) or SPL token base units. Incremented on every successful deposit and decremented on every successful withdrawal. Arithmetic uses `checked_add` / `checked_sub` to prevent overflow.
+</ResponseField>
+
+<ResponseField name="fees_collected" type="u64" required>
+  Cumulative protocol fees deducted during `tactical_rebalance` calls, in input-token base units. Incremented by `fee` on every rebalance. Not decremented — fees are transferred to the treasury account separately.
+</ResponseField>
+
+<ResponseField name="last_rebalance" type="i64" required>
+  Unix timestamp (seconds) of the most recent `tactical_rebalance` call. Set to `Clock::get()?.unix_timestamp` at initialization and updated on each successful rebalance.
+</ResponseField>
+
+<ResponseField name="bump" type="u8" required>
+  The canonical bump seed for this PDA, stored at initialization from `ctx.bumps.strategy`. Used to reconstruct signer seeds in `withdraw` and `tactical_rebalance` without an additional on-chain lookup.
+</ResponseField>
+
+### Rust definition
+
+```rust
+#[account]
+#[derive(Default)]
+pub struct StrategyVault {
+    /// The owner (Shogun) who created this strategy
+    pub owner: Pubkey,
+
+    /// Human-readable name (max 32 chars)
+    pub name: [u8; 32],
+
+    /// Strategy type: 0 = Sniper, 1 = Fortress, 2 = Wave
+    pub strategy_type: u8,
+
+    /// Target weights in basis points (10000 = 100%)
+    /// Each element represents the weight for a token in the composition
+    pub target_weights: [u16; 10],
+
+    /// Number of active tokens in the composition
+    pub num_tokens: u8,
+
+    /// Whether the strategy is actively rebalancing
+    pub is_active: bool,
+
+    /// Total value locked in the vault (in lamports equivalent)
+    pub tvl: u64,
+
+    /// Accumulated fees collected
+    pub fees_collected: u64,
+
+    /// Last rebalance timestamp
+    pub last_rebalance: i64,
+
+    /// PDA bump seed
+    pub bump: u8,
+}
+```
+
+### Fetching on-chain
+
+<Tabs>
+  <Tab title="Fetch one">
+    ```typescript
+    const account = await program.account.strategy.fetch(strategyPda);
+
+    console.log({
+      owner: account.owner.toString(),
+      name: account.name.toString().replace(/\0/g, ''),
+      strategyType: account.strategyType,
+      tvl: Number(account.tvl),
+      isActive: account.isActive,
+      lastRebalance: new Date(Number(account.lastRebalance) * 1000),
+    });
+    ```
+  </Tab>
+  <Tab title="Fetch all by owner">
+    ```typescript
+    const strategies = await program.account.strategy.all([
+      {
+        memcmp: {
+          offset: 8, // skip 8-byte discriminator
+          bytes: ownerPublicKey.toBase58(),
+        },
+      },
+    ]);
+
+    const results = strategies.map(({ publicKey, account }: any) => ({
+      address: publicKey.toString(),
+      owner: account.owner.toString(),
+      name: account.name.toString().replace(/\0/g, ''),
+      tvl: Number(account.tvl),
+      isActive: account.isActive,
+    }));
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## UserPosition
+
+**Anchor discriminator:** `[251, 248, 209, 245, 83, 234, 17, 27]`
+
+Tracks a single user's deposit in a specific vault. Created by `deposit` or `deposit_sol` on first interaction; closed (and rent returned) when `withdraw` is called.
+
+### PDA derivation
+
+```rust
+seeds = [b"position", strategy.key().as_ref(), user.key().as_ref()]
+```
+
+```typescript
+const [positionPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('position'), strategyPubkey.toBuffer(), userPublicKey.toBuffer()],
+  new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd')
+);
+```
+
+### Account size
+
+```rust
+impl UserPosition {
+    pub const LEN: usize = 8  // Anchor discriminator
+        + 32  // vault
+        + 32  // user
+        + 8   // lp_shares
+        + 8   // deposit_time
+        + 8   // entry_value
+        + 1;  // bump
+    // Total: 97 bytes
+}
+```
+
+### Fields
+
+<ResponseField name="vault" type="pubkey" required>
+  Public key of the `StrategyVault` this position belongs to. Set at creation and never mutated.
+</ResponseField>
+
+<ResponseField name="user" type="pubkey" required>
+  Public key of the depositor. Used in the `withdraw` and `withdraw_sol` authorization constraint:
+  ```rust
+  constraint = position.user == owner.key() @ KagemushaError::Unauthorized
+  ```
+</ResponseField>
+
+<ResponseField name="lp_shares" type="u64" required>
+  Cumulative amount of tokens (or lamports) deposited by this user into the vault. Incremented on each deposit and decremented on each SOL withdrawal. For SPL withdrawals the account is closed rather than decremented, because the `withdraw` instruction uses `close = owner`.
+
+  In the current MVP implementation, LP shares are 1:1 with deposited amounts (`1 share = 1 base unit deposited`).
+</ResponseField>
+
+<ResponseField name="deposit_time" type="i64" required>
+  Unix timestamp of the most recent deposit. Updated on every `deposit` or `deposit_sol` call. Can be used off-chain to compute holding duration.
+</ResponseField>
+
+<ResponseField name="entry_value" type="u64" required>
+  Cumulative deposited amount in base units. Intended as a cost-basis reference for off-chain PnL calculation. Incremented on each deposit; not decremented on withdrawal (the account is closed instead for SPL withdrawals).
+</ResponseField>
+
+<ResponseField name="bump" type="u8" required>
+  Canonical PDA bump seed, stored from `ctx.bumps.position` at creation.
+</ResponseField>
+
+### Rust definition
+
+```rust
+#[account]
+pub struct UserPosition {
+    /// The strategy vault this position belongs to
+    pub vault: Pubkey,
+
+    /// The user who owns this position
+    pub user: Pubkey,
+
+    /// Amount of LP tokens representing share ownership
+    pub lp_shares: u64,
+
+    /// Timestamp of initial deposit
+    pub deposit_time: i64,
+
+    /// Entry value in USDC (for PnL calculation)
+    pub entry_value: u64,
+
+    /// PDA bump seed
+    pub bump: u8,
+}
+```
+
+---
+
+## SOL vault account
+
+The `deposit_sol` and `withdraw_sol` instructions use a third PDA as a raw SOL custody account. This is an uninitialized system account — it has no Anchor discriminator or typed fields. It holds only lamports.
+
+### PDA derivation
+
+```rust
+seeds = [b"vault_sol", strategy.key().as_ref()]
+```
+
+```typescript
+const [vaultSolPda] = PublicKey.findProgramAddressSync(
+  [Buffer.from('vault_sol'), strategyPubkey.toBuffer()],
+  new PublicKey('2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd')
+);
+```
+
+Withdrawals from this account are signed by the program using `invoke_signed` with the seeds above. The bump is captured from `ctx.bumps.vault_sol` at deposit time and stored nowhere — it is re-derived at withdrawal time.
+
+---
+
+## Account relationships
+
+```mermaid
+erDiagram
+    StrategyVault {
+        pubkey owner
+        bytes32 name
+        u8 strategy_type
+        u16x10 target_weights
+        u8 num_tokens
+        bool is_active
+        u64 tvl
+        u64 fees_collected
+        i64 last_rebalance
+        u8 bump
+    }
+
+    UserPosition {
+        pubkey vault
+        pubkey user
+        u64 lp_shares
+        i64 deposit_time
+        u64 entry_value
+        u8 bump
+    }
+
+    SOLVault {
+        lamports balance
+    }
+
+    StrategyVault ||--o{ UserPosition : "one vault, many positions"
+    StrategyVault ||--o| SOLVault : "one optional SOL vault"
+```
+
+---
+
+## IDL type definitions
+
+The IDL at `src/idl/kagemusha.json` encodes both account discriminators and the full field schema used by the Anchor client for serialization and deserialization.
+
+<AccordionGroup>
+  <Accordion title="StrategyVault IDL type">
+    ```json
+    {
+      "name": "StrategyVault",
+      "docs": [
+        "The core account that stores a user's strategy configuration.",
+        "Each strategy is a PDA derived from the owner's pubkey and strategy name."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "owner",          "type": "pubkey" },
+          { "name": "name",           "type": { "array": ["u8", 32] } },
+          { "name": "strategy_type",  "type": "u8" },
+          { "name": "target_weights", "type": { "array": ["u16", 10] } },
+          { "name": "num_tokens",     "type": "u8" },
+          { "name": "is_active",      "type": "bool" },
+          { "name": "tvl",            "type": "u64" },
+          { "name": "fees_collected", "type": "u64" },
+          { "name": "last_rebalance", "type": "i64" },
+          { "name": "bump",           "type": "u8" }
+        ]
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="UserPosition IDL type">
+    ```json
+    {
+      "name": "UserPosition",
+      "docs": ["Tracks individual user deposits into a strategy vault."],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "vault",        "type": "pubkey" },
+          { "name": "user",         "type": "pubkey" },
+          { "name": "lp_shares",    "type": "u64" },
+          { "name": "deposit_time", "type": "i64" },
+          { "name": "entry_value",  "type": "u64" },
+          { "name": "bump",         "type": "u8" }
+        ]
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>

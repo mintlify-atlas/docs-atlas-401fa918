@@ -1,0 +1,350 @@
+---
+title: 'Users'
+description: 'User registration, profiles, XP check-ins, leaderboard, and watchlist management.'
+---
+
+The Users API manages Axis accounts. Every user is identified by a Solana wallet address. XP accumulates through daily check-ins, strategy deployment, and trading milestones, determining the user's rank tier.
+
+**Base URL:** `https://axis-api.yusukekikuta-05.workers.dev`
+
+---
+
+## Rank tiers
+
+XP thresholds map to the following rank tiers, returned in all user responses as `rank_tier`.
+
+| Tier    | Minimum XP |
+|---------|-----------|
+| Novice  | 0         |
+| Bronze  | 500       |
+| Silver  | 1,000     |
+| Gold    | 2,000     |
+| Diamond | 5,000     |
+| Legend  | 10,000    |
+
+---
+
+## POST /register
+
+Creates a new user account. If a user with the same `wallet_address` (or `email`, when provided) already exists the request succeeds and returns `is_existing: true` — no duplicate is created.
+
+A unique `AXIS-XXXX` invite code is generated for every new account and optionally delivered by email.
+
+<ParamField body="wallet_address" type="string" required>
+  Solana wallet address. Used as the primary identifier.
+</ParamField>
+
+<ParamField body="email" type="string">
+  Email address. Optional. When provided, the generated invite code is sent to this address.
+</ParamField>
+
+<ParamField body="invite_code_used" type="string">
+  Referral invite code entered by the user. Must match either a user invite code or a system invite code if supplied.
+</ParamField>
+
+<ParamField body="avatar_url" type="string">
+  URL of the user's profile picture.
+</ParamField>
+
+<ParamField body="name" type="string">
+  Display name.
+</ParamField>
+
+<ParamField body="bio" type="string">
+  Short user biography.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="user" type="object" required>
+  <Expandable title="user properties">
+    <ResponseField name="id" type="string">New user UUID.</ResponseField>
+    <ResponseField name="invite_code" type="string">The user's own referral code — e.g. `"AXIS-K3F2"`.</ResponseField>
+    <ResponseField name="is_existing" type="boolean">
+      `true` when the wallet or email was already registered. The returned `id` and `invite_code` belong to the existing account.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/register \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "wallet_address": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "email": "trader@example.com",
+    "invite_code_used": "AXIS-AB12",
+    "name": "SolTrader",
+    "bio": "DeFi enthusiast on Solana"
+  }'
+```
+
+---
+
+## GET /user
+
+Retrieves a user's full profile including XP, rank tier, P&L, and VIP status. Returns a zero-value profile object (not an error) when the wallet is not yet registered.
+
+<Note>
+  This endpoint sets `Cache-Control: no-store` on every response to prevent stale XP values from being served.
+</Note>
+
+<ParamField query="wallet" type="string" required>
+  Solana wallet address to look up.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="is_registered" type="boolean" required>
+  `false` when no account exists for this wallet. The `user` object is still returned with zero values.
+</ResponseField>
+
+<ResponseField name="user" type="object" required>
+  <Expandable title="user properties">
+    <ResponseField name="username" type="string">Display name.</ResponseField>
+    <ResponseField name="bio" type="string">User biography.</ResponseField>
+    <ResponseField name="pfpUrl" type="string">Profile picture URL.</ResponseField>
+    <ResponseField name="total_xp" type="number">Cumulative XP (integer).</ResponseField>
+    <ResponseField name="rank_tier" type="string">Computed rank tier — e.g. `"Gold"`.</ResponseField>
+    <ResponseField name="pnl_percent" type="number">Portfolio P&amp;L percentage.</ResponseField>
+    <ResponseField name="total_invested" type="number">Total invested in USD.</ResponseField>
+    <ResponseField name="is_vip" type="boolean">Whether the wallet is on the VIP whitelist.</ResponseField>
+    <ResponseField name="last_checkin" type="number">Unix timestamp of the last daily check-in. `0` if never checked in.</ResponseField>
+    <ResponseField name="last_faucet_at" type="number">Unix timestamp of the last faucet claim. `0` if never claimed.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/user?wallet=7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+```
+
+---
+
+## POST /user
+
+Creates or updates a user profile. If no account exists for the given `wallet_address` a new one is created. Otherwise, the provided fields are updated.
+
+<ParamField body="wallet_address" type="string" required>
+  Solana wallet address.
+</ParamField>
+
+<ParamField body="name" type="string">
+  Display name.
+</ParamField>
+
+<ParamField body="bio" type="string">
+  Short user biography.
+</ParamField>
+
+<ParamField body="avatar_url" type="string">
+  Profile picture URL.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  `"Profile created successfully"` or `"Profile updated successfully"`.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url https://axis-api.yusukekikuta-05.workers.dev/user \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "wallet_address": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "name": "SolTrader",
+    "bio": "DeFi enthusiast on Solana",
+    "avatar_url": "https://example.com/avatar.png"
+  }'
+```
+
+---
+
+## POST /users/:wallet/checkin
+
+Awards daily XP for a wallet address. Each wallet may check in once per calendar day (JST, UTC+9). VIP users receive 15 XP; all other users receive 10 XP.
+
+<Warning>
+  Calling this endpoint more than once on the same JST calendar day returns `success: false` with the message `"Already checked in today"`. No XP is awarded.
+</Warning>
+
+<ParamField path="wallet" type="string" required>
+  Solana wallet address of the user checking in.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` when XP was awarded. `false` when already checked in today or user not found.
+</ResponseField>
+
+<ResponseField name="user" type="object">
+  Updated user record with the new `total_xp`, `rank_tier`, and `last_checkin` values.
+</ResponseField>
+
+<ResponseField name="earnedPoints" type="number">
+  XP awarded this check-in. `10` for regular users, `15` for VIP users.
+</ResponseField>
+
+<ResponseField name="isVip" type="boolean">
+  Whether VIP bonus was applied.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/users/7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU/checkin'
+```
+
+---
+
+## GET /leaderboard
+
+Returns the top 50 users ranked by the specified metric.
+
+<ParamField query="sort" type="string" default="points">
+  Sort order. One of:
+  - `points` — sort by total XP (default)
+  - `volume` — sort by total invested USD
+  - `created` — sort by number of strategies created
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="leaderboard" type="object[]" required>
+  Up to 50 user entries.
+
+  <Expandable title="leaderboard entry properties">
+    <ResponseField name="pubkey" type="string">Wallet address.</ResponseField>
+    <ResponseField name="username" type="string">Display name. `"Anonymous"` when not set.</ResponseField>
+    <ResponseField name="avatar_url" type="string">Profile picture URL.</ResponseField>
+    <ResponseField name="rank_tier" type="string">User's rank tier.</ResponseField>
+    <ResponseField name="value" type="number">The metric value for the requested `sort` field.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+
+```bash by XP
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/leaderboard?sort=points'
+```
+
+```bash by volume
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/leaderboard?sort=volume'
+```
+
+```bash by strategies created
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/leaderboard?sort=created'
+```
+
+</CodeGroup>
+
+---
+
+## POST /strategies/:id/watchlist
+
+Toggles a strategy on or off the calling user's watchlist. If the strategy is not currently watchlisted it is added; if it is already watchlisted it is removed.
+
+<Note>
+  If the `userPubkey` wallet does not yet have an account, a minimal user record is created automatically before the watchlist operation is performed.
+</Note>
+
+<ParamField path="id" type="string" required>
+  UUID of the strategy to toggle.
+</ParamField>
+
+<ParamField body="userPubkey" type="string" required>
+  Solana wallet address of the user.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="isWatchlisted" type="boolean" required>
+  The new watchlist state. `true` means the strategy was just added; `false` means it was removed.
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  `"Added to watchlist"` or `"Removed from watchlist"`.
+</ResponseField>
+
+```bash cURL
+curl --request POST \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/strategies/3fa85f64-5717-4562-b3fc-2c963f66afa6/watchlist' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "userPubkey": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+  }'
+```
+
+---
+
+## GET /users/:wallet/watchlist
+
+Returns all strategies currently on the specified user's watchlist, ordered by when they were added (most recent first).
+
+<ParamField path="wallet" type="string" required>
+  Solana wallet address of the user.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success. Also `true` when the user is not found — returns an empty array.
+</ResponseField>
+
+<ResponseField name="strategies" type="object[]" required>
+  Array of strategy records. Returns `[]` when the wallet has no watchlisted strategies.
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/users/7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU/watchlist'
+```
+
+---
+
+## GET /users/:wallet/invested
+
+Returns all strategies the user has ever invested in, joined from the investments table and ordered by investment date descending.
+
+<ParamField path="wallet" type="string" required>
+  Solana wallet address of the investor.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="strategies" type="object[]" required>
+  Array of strategy records the wallet has invested in. Returns `[]` when the wallet has no investments or no account.
+</ResponseField>
+
+```bash cURL
+curl --request GET \
+  --url 'https://axis-api.yusukekikuta-05.workers.dev/users/7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU/invested'
+```

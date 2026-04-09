@@ -1,0 +1,143 @@
+---
+title: 'Vault deployment'
+description: 'Deploy your strategy as an on-chain vault to make it available in the Discover feed and start earning TVL rewards.'
+keywords: ['vault', 'deploy', 'on-chain', 'AXIS', 'Solana', 'Jito', 'MEV', 'token', 'mint']
+---
+
+A vault is the on-chain account that holds a strategy's composition, metadata, and accumulated TVL. Deploying a strategy creates a vault record in the database and triggers an AXIS token distribution to the creator's wallet.
+
+## What happens at deployment
+
+<Steps>
+  <Step title="Prepare initial liquidity">
+    Before signing, the builder prompts you to enter an initial deposit amount in SOL. You may deploy with **0 SOL** and add liquidity later, or provide an initial SOL amount to seed the vault's TVL immediately.
+
+    The server fetches a Jito tip account via `GET /prepare-deployment` before the transaction is built. This ensures the transaction is submitted as a Jito bundle for MEV protection.
+  </Step>
+
+  <Step title="Sign the transaction">
+    Your wallet signs a SOL transfer transaction. The server co-signs as fee payer via `POST /fee-payer/sign`, so you do not pay the Solana transaction fee.
+
+    The signed transaction is simulated before submission. If simulation fails, the deploy is aborted and the error is shown before any funds leave your wallet.
+  </Step>
+
+  <Step title="Submit and confirm on-chain">
+    The signed transaction is sent to the Solana Devnet RPC with `skipPreflight: true` and up to 5 retries. Confirmation is awaited at the `confirmed` commitment level.
+  </Step>
+
+  <Step title="Mint AXIS tokens">
+    Once the on-chain transaction is confirmed, the frontend calls `POST /deploy` with the transaction signature and strategy metadata. The server:
+
+    1. Verifies the signature
+    2. Transfers AXIS tokens from the admin wallet to your Associated Token Account at the rate of **1 SOL = 1,000 AXIS**
+    3. Writes the strategy record to the database with `status: 'active'`
+    4. Awards **50 XP** to your account
+
+    ```http
+    POST /deploy
+    Content-Type: application/json
+
+    {
+      "signature": "<confirmed-tx-signature>",
+      "metadata": {
+        "ownerPubkey": "<your-wallet-address>",
+        "name": "DeFi Blue Chip Index",
+        "ticker": "DEFI",
+        "description": "Top DeFi protocols by market cap",
+        "type": "BALANCED",
+        "tokens": [
+          { "symbol": "RAY",  "weight": 40, "logoURI": "..." },
+          { "symbol": "ORCA", "weight": 35, "logoURI": "..." },
+          { "symbol": "JUP",  "weight": 25, "logoURI": "..." }
+        ],
+        "tvl": 100.0
+      }
+    }
+    ```
+
+    A successful response confirms deployment and reports how many AXIS tokens were sent:
+
+    ```json
+    {
+      "success": true,
+      "strategyId": "<uuid>",
+      "mintAddress": "2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT",
+      "transferTxId": "<axis-transfer-signature>",
+      "message": "Strategy Deployed! Sent 100000 AXIS tokens."
+    }
+    ```
+  </Step>
+</Steps>
+
+## AXIS token
+
+All strategies share a single AXIS token mint. There are no per-strategy tokens; investor positions are tracked in the database against each strategy's ID.
+
+| Property | Value |
+|----------|-------|
+| Mint address | `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT` |
+| Decimals | 9 |
+| Exchange rate | 1 SOL = 1,000 AXIS (rate constant: `1000`) |
+| Network | Solana Devnet |
+
+The on-chain program that governs strategy accounts is deployed at program ID `2kdDnjHHLmHex8v5pk8XgB7ddFeiuBW4Yp5Ykx8JmBLd`.
+
+## Vault metadata
+
+The following fields are stored per-vault in the `strategies` table:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | Human-readable strategy name |
+| `ticker` | string | Short symbol shown in the discover feed |
+| `description` | string | Optional strategy description |
+| `type` | string | `AGGRESSIVE`, `BALANCED`, `CONSERVATIVE`, or `MANUAL` |
+| `composition` | JSON | Array of `{ symbol, weight, logoURI }` objects |
+| `tvl` | number | Current total value locked (SOL) |
+| `total_deposited` | number | Cumulative deposits since creation |
+| `mint_address` | string | Always `2JiisncKr8DhvA68MpszFDjGAVu2oFtqJJC837LLiKdT` |
+| `vault_address` | string | Admin wallet public key that holds the AXIS inventory |
+| `status` | string | `active` once deployed |
+
+<Note>
+  The management fee default is **0.95%**. Minimum liquidity requirements are enforced at the application layer before the deploy call is made.
+</Note>
+
+## Jito bundle service
+
+Deployment transactions are submitted through the Jito bundle service configured for **Devnet** using the Tokyo endpoint. Jito bundles provide MEV protection by grouping your transaction with a tip to a Jito validator, reducing the risk of sandwich attacks during the on-chain execution.
+
+The tip account address is fetched from the server immediately before the transaction is signed, ensuring the tip account is always current.
+
+## After deployment
+
+Once a strategy is deployed:
+
+- It appears in the **Discover feed** sorted by TVL
+- The strategy detail page is accessible at its UUID
+- Investors can buy in using the [swap panel](/features/discover-invest)
+- TVL updates in real time as investors deposit and withdraw
+- The creator earns **50 XP** immediately and additional XP as TVL grows
+
+## Vault detail view
+
+The vault detail page (accessed from the discover feed) shows:
+
+<CardGroup cols={2}>
+  <Card title="Price chart" icon="chart-line">
+    Normalized index price over 1H, 1D, or 1W timeframes, sourced from `GET /strategies/:id/chart`.
+  </Card>
+  <Card title="Swap panel" icon="arrows-left-right">
+    BUY and SELL controls for investing in or exiting the strategy.
+  </Card>
+  <Card title="Composition breakdown" icon="chart-pie">
+    Token weights displayed as a table and visual chart.
+  </Card>
+  <Card title="Stats" icon="chart-bar">
+    TVL, APY, holder count, 24h volume, and performance since inception.
+  </Card>
+</CardGroup>
+
+<Warning>
+  Token transfers may fail if the admin wallet's AXIS inventory is insufficient. In this case, the strategy record is still saved to the database, but the AXIS transfer is skipped and logged as a non-critical error. Contact support if you do not receive your AXIS tokens after a confirmed deployment.
+</Warning>
